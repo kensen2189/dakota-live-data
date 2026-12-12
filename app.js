@@ -24,10 +24,21 @@ const active=()=>[...st.on].filter(k=>K(k)&&(!st.sup||st.sup.has(K(k).pid)));
 const logLines=[];
 function log(t){const d=new Date();logLines.push(d.toLocaleTimeString()+'  '+t);if(logLines.length>400)logLines.shift();const e=$('clog');e.textContent=logLines.join('\n');e.scrollTop=e.scrollHeight}
 
+// ---------- alerts: chime, buzz, notification ----------
+let actx=null;
+function primeAlerts(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}
+ try{if(window.Notification&&Notification.permission==='default')Notification.requestPermission()}catch(e){}}
+function alertDone(ok,text){
+ try{const t0=actx.currentTime;(ok?[660,880,1320]:[440,330]).forEach((f,i)=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=f;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(0.0001,t0+i*0.25);g.gain.exponentialRampToValueAtTime(0.4,t0+i*0.25+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t0+i*0.25+0.4);o.start(t0+i*0.25);o.stop(t0+i*0.25+0.45)})}catch(e){}
+ try{navigator.vibrate&&navigator.vibrate(ok?[300,150,300,150,600]:[800])}catch(e){}
+ try{if(window.Notification&&Notification.permission==='granted')new Notification('Dakota live data',{body:text,icon:'icon.svg'})}catch(e){}
+ toast(text);
+}
+
 // ---------- connect ----------
 async function connect(T,opt={}){
  if(st.busy)return;if(st.elm)await disconnect();
- st.busy=true;try{st.wl=await navigator.wakeLock.request('screen')}catch(e){}const tr=new T();let linked=null;setConn('Connecting…',false);
+ primeAlerts();st.busy=true;try{st.wl=await navigator.wakeLock.request('screen')}catch(e){}const tr=new T();let linked=null;setConn('Connecting…',false);
  try{
   await tr.open(log,(($('uuid').value||'').trim()?[$('uuid').value.trim().toLowerCase()]:[]));
   tr.onClose=()=>{if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
@@ -42,8 +53,8 @@ async function connect(T,opt={}){
   try{const v=O.vin(await elm.send('0902',5000));if(v.length>=11){st.info.vin=v;log('VIN read')}}catch(e){log('VIN: '+e.message)}
   if(!st.demo)ls.set('dakInfo',st.info);
   await readCodes(true);
-  toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
- }catch(e){log('Stopped: '+e.message);toast(e.name==='NotFoundError'?'No device picked':'Could not connect. See the log.');
+  if(opt.brute)alertDone(true,'Connected! The Maddox is talking.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
+ }catch(e){log('Stopped: '+e.message);if(opt.brute)alertDone(false,'Brute force finished without a working method.');toast(e.name==='NotFoundError'?'No device picked':'Could not connect. See the log.');
   if(linked&&T!==O.Demo){st.tr=linked.tr;st.raw=linked.elm;setConn('Linked, but not answering',false);log('Still linked. You can try commands in the Test box below.')}
   else{setConn('Not connected',false);try{await tr.close()}catch(x){}}}
  st.busy=false;route();
@@ -266,5 +277,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 8. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 9. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
