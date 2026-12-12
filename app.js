@@ -144,7 +144,7 @@ function drawCodes(){
  if(!c){$('codeList').innerHTML='';return}
  $('codeWhen').textContent='Read at '+new Date(c.at).toLocaleTimeString()+(st.demo?' from the demo truck':'');
  const all=[...c.stored.map(d=>[d,'active','Stored']),...c.pending.map(d=>[d,'pending','Pending']),...c.perm.map(d=>[d,'stored','Permanent'])];
- $('codeList').innerHTML=all.length?all.map(([d,cls,lab])=>{const t=O.DTC_TXT[d];return `<details class="code"><summary><span class="cid">${esc(d)}</span><span><b>${t?esc(t):'Engine code'}</b><div class="sub">Engine computer</div></span><span class="tag ${cls}">${lab}</span></summary><div class="cbody"><div><h4>What the status means</h4><p>${lab==='Stored'?'Confirmed fault. Usually turns on the check engine light.':lab==='Pending'?'Seen once. It becomes Stored if it happens again on another drive.':'Can only be erased by the truck itself after it passes the self-test.'}</p></div><div><h4>Next step</h4><p>${t?'':'This page has no plain-English note for this one. '}Tap Ask Claude for causes and checks for your 4.7L.</p></div></div></details>`}).join(''):`<div class="card"><b class="ok">No engine codes.</b> <span class="sub">Stored, pending and permanent all empty.</span></div>`;
+ $('codeList').innerHTML=all.length?all.map(([d,cls,lab])=>{const t=O.DTC_TXT[d];return `<details class="code"><summary><span class="cid">${esc(d)}</span><span><b>${t?esc(t):esc(O.DTC_AREA(d))+' code'}</b><div class="sub">${esc(O.DTC_AREA(d))}</div></span><span class="tag ${cls}">${lab}</span></summary><div class="cbody"><div><h4>What the status means</h4><p>${lab==='Stored'?'Confirmed fault. Usually turns on the check engine light.':lab==='Pending'?'Seen once. It becomes Stored if it happens again on another drive.':'Can only be erased by the truck itself after it passes the self-test.'}</p></div><div><h4>Next step</h4><p>${t?'':'No built-in note for this exact code yet. '}Ask Claude for likely causes and what to check on a 4.7L.</p><button data-ask="${esc(d)}|${lab}" style="margin-top:8px">Copy question for Claude</button></div></div></details>`}).join(''):`<div class="card"><b class="ok">No engine codes.</b> <span class="sub">Stored, pending and permanent all empty.</span></div>`;
  $('ff').innerHTML=st.ff&&Object.keys(st.ff).length?`<dl>${Object.entries(st.ff).map(([k,v])=>`<dt>${K(k).label}</dt><dd>${esc(fmt(k,v))} ${K(k).unit}</dd>`).join('')}</dl>`:(c.stored.length?'The truck sent no freeze frame.':'None, because there are no stored engine codes.');
 }
 function drawMon(){
@@ -152,6 +152,9 @@ function drawMon(){
  $('milTxt').textContent=`Check engine light ${m.mil?'ON':'off'} · ${m.count} code${m.count===1?'':'s'} counted by the engine computer`;
  $('monT').innerHTML=m.list.map(x=>`<tr><td>${x.name}</td><td>${x.status==='Ready'?'<span class="ok">Ready</span>':x.status==='Not ready'?'<span class="no">Not ready</span>':'<span class="sub">Not on this truck</span>'}</td></tr>`).join('');
 }
+$('codeList').addEventListener('click',async e=>{const b=e.target.closest('[data-ask]');if(!b)return;const [d,lab]=b.dataset.ask.split('|');
+ const q=`2008 Dodge Dakota 4.7L V8, about 144k miles. Engine code ${d} (${lab.toLowerCase()})${O.DTC_TXT[d]?': '+O.DTC_TXT[d]:''}. What does it mean on this truck, what are the likely causes from most to least common, and what should I check first?`+(st.ff&&Object.keys(st.ff).length?'\nFreeze frame: '+Object.entries(st.ff).map(([k,v])=>K(k).label+' '+fmt(k,v)+' '+K(k).unit).join(', '):'');
+ try{await navigator.clipboard.writeText(q);toast('Copied. Paste it into Claude')}catch(x){toast('Copy failed')}});
 $('readBtn').addEventListener('click',()=>readCodes(false));
 $('clrBtn').addEventListener('click',()=>{if(!st.elm){toast('Connect first');return}
  ask('Clear all engine codes?','This turns off the check engine light and erases freeze frame data. The emissions monitors reset too, so the truck would fail a smog check until it has been driven for a few days. Engine off, key On is best.','Clear codes',async()=>{await job(async()=>{try{const r=await st.elm.send('04',5000);log('Clear → '+r.join(' '))}catch(e){log('Clear: '+e.message)}});await readCodes(true);toast('Codes cleared')})});
@@ -259,5 +262,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 3 (debug). Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 4. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }

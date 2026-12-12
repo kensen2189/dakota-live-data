@@ -57,7 +57,7 @@ class BLE{
  get name(){return 'Bluetooth LE'}
  async open(log,extra=[]){
   if(!navigator.bluetooth)throw new Error('This browser has no Bluetooth. Use the Chrome app on Android or Chrome on a Mac or PC.');
-  this.dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[...BLE_SERVICES,...extra]});
+  this.log=log;this.dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[...BLE_SERVICES,...extra]});
   log('Picked: '+(this.dev.name||'unnamed device'));
   this.dev.addEventListener('gattserverdisconnected',()=>{log('Bluetooth link dropped');this.onClose&&this.onClose()});
   const g=await this.dev.gatt.connect();log('Bluetooth link open');
@@ -73,11 +73,13 @@ class BLE{
   log('Using '+this.rx.uuid.slice(4,8)+' to listen and '+this.tx.uuid.slice(4,8)+' to talk');
   await this.rx.startNotifications();
   this.rx.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;this.onData&&this.onData(dec.decode(v),new Uint8Array(v.buffer,v.byteOffset,v.byteLength))});
-  this.mode=this.tx.properties.write?'resp':'fast';log('Write mode: '+this.mode);
+  this.mode=this.tx.properties.writeWithoutResponse?'fast':'resp';log('Write mode: '+this.mode);
   await sleep(300);
  }
  async write(s){const b=enc.encode(s);for(let i=0;i<b.length;i+=20){const ch=b.slice(i,i+20);
-  if(this.mode==='fast'&&this.tx.writeValueWithoutResponse)await this.tx.writeValueWithoutResponse(ch);else if(this.tx.writeValueWithResponse)await this.tx.writeValueWithResponse(ch);else await this.tx.writeValue(ch)}}
+  const w=this.mode==='fast'&&this.tx.writeValueWithoutResponse?this.tx.writeValueWithoutResponse(ch):this.tx.writeValueWithResponse?this.tx.writeValueWithResponse(ch):this.tx.writeValue(ch);
+  const r=await Promise.race([w.then(()=>'ok'),sleep(2000).then(()=>'slow')]);
+  if(r==='slow'){this.log&&this.log('  The Bluetooth write did not finish (mode '+this.mode+')');if(this.mode==='resp'&&this.tx.properties.writeWithoutResponse){this.mode='fast';this.log&&this.log('  Switching to write mode fast')}}}}
  modes(){const m=[];if(this.tx.properties.write)m.push('resp');if(this.tx.properties.writeWithoutResponse)m.push('fast');return m}
  async close(){try{this.dev&&this.dev.gatt.connected&&this.dev.gatt.disconnect()}catch(e){}}
 }
@@ -127,14 +129,15 @@ class ELM{
    const to=setTimeout(()=>{this.res=null;if(this.buf)this.log('  Got this but no ">" prompt after it: '+show(this.buf));this.buf='';bad(new Error('No answer to '+cmd))},ms);
    if(this.raw)this.log('  → '+show(cmd+this.eol));
    this.res=r=>{clearTimeout(to);this.res=null;ok(r.replace(/\0/g,'').split(/[\r\n]+/).map(l=>l.trim()).filter(l=>l&&l!==cmd&&!/^SEARCHING/i.test(l)))};
-   Promise.resolve(this.t.write(cmd+this.eol)).catch(e=>{clearTimeout(to);this.res=null;bad(e)});
+   Promise.resolve(this.t.write(cmd+this.eol)).catch(e=>{this.log('  Write failed: '+e.message)});
   }));
   this.q=p.catch(()=>{});return p;
  }
  async init(){
   const L=this.log,info={};
   const tryc=async(c,ms=2500)=>{try{return await this.send(c,ms)}catch(e){return null}};
-  let r0=await tryc('ATZ',6000);
+  // Skip the full reset (ATZ): some adapters go quiet after it. ATI just asks for the version.
+  let r0=await tryc('ATI',4000);if(r0!==null){L('Adapter says: '+r0.join(' '));const d=await tryc('ATD',3000);L('ATD → '+(d?d.join(' '):'no answer'))}
   if(r0===null){
    L('No normal answer. Trying other ways of talking to it…');
    const t=this.t,modes=t.modes?t.modes():[null],combos=[];
@@ -142,8 +145,15 @@ class ELM{
    for(const [m,eol] of combos){if(m)t.mode=m;this.eol=eol;L('Trying write mode '+(m||'default')+' with line ending '+show(eol));r0=await tryc('ATI');if(r0!==null){L('That worked: '+r0.join(' '));break}}
    if(r0===null){this.failed=true;throw new Error(this.got?'The dongle sent something back, but not in the standard ELM327 format. Copy this log and send it to Claude.':'The dongle accepted the Bluetooth link but never sent back a single byte. It may not speak the standard ELM327 language. Copy this log and send it to Claude.')}
   }
-  await sleep(300);
-  for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP0']){try{const r=await this.send(c);L(c+' → '+r.join(' '))}catch(e){L(e.message)}}
+  await sleep(300);this.buf='';
+  // Setup commands. If one gets no answer, nudge the adapter with a blank line and try again.
+  let misses=0;
+  for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP0']){
+   let r=await tryc(c);
+   if(r===null){L(c+': no answer, nudging and retrying');try{await this.t.write(this.eol)}catch(e){}await sleep(800);this.buf='';r=await tryc(c)}
+   if(r===null){misses++;L(c+': still no answer');if(misses>=2&&c==='ATL0'){L('The adapter went quiet after the reset. Reconnect the Bluetooth link and skip the reset next time.');throw new Error('Adapter stopped answering after reset. Tap Disconnect, unplug the dongle for 10 seconds, plug it back in, and connect again.')}}
+   else L(c+' → '+r.join(' '));
+  }
   try{info.adapter=(await this.send('ATI')).join(' ');L('Adapter says: '+info.adapter)}catch(e){}
   try{info.battery=(await this.send('ATRV')).join(' ');L('Battery at the plug: '+info.battery)}catch(e){}
   L('Talking to the truck (first time can take 10 seconds)…');
@@ -211,5 +221,32 @@ const DTC_TXT={
  P0562:'System voltage low',P0563:'System voltage high',P0600:'Engine computer communication fault',P0601:'Engine computer memory fault',P0700:'Transmission computer has a code stored',P0740:'Torque converter clutch circuit',P0750:'Shift solenoid A',P0755:'Shift solenoid B',
  P1281:'Engine is cold too long (Chrysler, often the thermostat)',P1491:'Radiator fan relay circuit (Chrysler)',P1684:'Battery was disconnected recently (Chrysler, normal after battery work)'
 };
-window.OBD={PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,sleep,hex};
+
+Object.assign(DTC_TXT,{
+ P0010:'Camshaft timing actuator circuit, bank 1',P0100:'Air flow sensor circuit',P0101:'Air flow sensor reading out of range',P0102:'Air flow sensor reading too low',P0103:'Air flow sensor reading too high',
+ P0105:'Manifold pressure / barometric sensor circuit',P0110:'Intake air temp sensor circuit',P0115:'Coolant temp sensor circuit',P0116:'Coolant temp sensor reading out of range',P0120:'Throttle position sensor circuit',
+ P0130:'Bank 1 upstream O2 sensor circuit',P0134:'Bank 1 upstream O2 sensor not responding',P0136:'Bank 1 downstream O2 sensor circuit',P0139:'Bank 1 downstream O2 sensor slow to respond',P0140:'Bank 1 downstream O2 sensor not responding',
+ P0150:'Bank 2 upstream O2 sensor circuit',P0154:'Bank 2 upstream O2 sensor not responding',P0156:'Bank 2 downstream O2 sensor circuit',P0159:'Bank 2 downstream O2 sensor slow to respond',P0160:'Bank 2 downstream O2 sensor not responding',
+ P0201:'Cylinder 1 injector circuit',P0202:'Cylinder 2 injector circuit',P0203:'Cylinder 3 injector circuit',P0204:'Cylinder 4 injector circuit',P0205:'Cylinder 5 injector circuit',P0206:'Cylinder 6 injector circuit',P0207:'Cylinder 7 injector circuit',P0208:'Cylinder 8 injector circuit',
+ P0230:'Fuel pump relay circuit',P0316:'Misfire detected on startup (first 1000 revolutions)',P0320:'Crankshaft (engine speed) input circuit',P0336:'Crankshaft position sensor reading out of range',P0339:'Crankshaft position sensor signal intermittent',P0341:'Camshaft position sensor reading out of range',P0344:'Camshaft position sensor signal intermittent',
+ P0351:'Ignition coil 1 circuit',P0352:'Ignition coil 2 circuit',P0353:'Ignition coil 3 circuit',P0354:'Ignition coil 4 circuit',P0355:'Ignition coil 5 circuit',P0356:'Ignition coil 6 circuit',P0357:'Ignition coil 7 circuit',P0358:'Ignition coil 8 circuit',
+ P0403:'EGR control circuit',P0411:'Secondary air injection flow problem',P0443:'EVAP purge valve circuit',P0446:'EVAP vent control circuit',P0451:'EVAP pressure sensor reading out of range',P0452:'EVAP pressure sensor reading too low',P0453:'EVAP pressure sensor reading too high',P0460:'Fuel level sensor circuit',P0461:'Fuel level sensor reading out of range',P0462:'Fuel level sensor reading too low',P0463:'Fuel level sensor reading too high',
+ P0501:'Vehicle speed sensor reading out of range',P0503:'Vehicle speed sensor signal erratic',P0508:'Idle air control circuit low',P0509:'Idle air control circuit high',P0513:'Key not recognized by the immobilizer',P0520:'Oil pressure sensor circuit',P0532:'A/C pressure sensor reading too low',P0533:'A/C pressure sensor reading too high',P0551:'Power steering pressure switch reading out of range',
+ P0602:'Engine computer not programmed',P0604:'Engine computer memory (RAM) error',P0605:'Engine computer memory (ROM) error',P0606:'Engine computer processor fault',P0627:'Fuel pump control circuit open',P0642:'5-volt sensor supply A low',P0643:'5-volt sensor supply A high',P0652:'5-volt sensor supply B low',P0653:'5-volt sensor supply B high',P0685:'Engine computer power relay control circuit',P0688:'Engine computer power relay sense circuit',
+ P0703:'Brake switch input circuit',P0705:'Transmission range sensor circuit',P0710:'Transmission fluid temp sensor circuit',P0711:'Transmission fluid temp sensor reading out of range',P0712:'Transmission fluid temp sensor reading too low',P0713:'Transmission fluid temp sensor reading too high',P0715:'Transmission input speed sensor circuit',P0720:'Transmission output speed sensor circuit',P0725:'Engine speed input to transmission',
+ P0731:'Gear 1 ratio incorrect',P0732:'Gear 2 ratio incorrect',P0733:'Gear 3 ratio incorrect',P0734:'Gear 4 ratio incorrect',P0735:'Gear 5 ratio incorrect',P0736:'Reverse ratio incorrect',P0741:'Torque converter clutch stuck off or slipping',P0743:'Torque converter clutch circuit',P0748:'Pressure control solenoid circuit',P0783:'Shift from 3rd to 4th gear problem',P0868:'Transmission line pressure low',P0882:'Transmission computer power input low',P0884:'Transmission computer power input intermittent',P0897:'Transmission fluid worn or low',
+ P2096:'Bank 1 running lean after the catalytic converter',P2097:'Bank 1 running rich after the catalytic converter',P2098:'Bank 2 running lean after the catalytic converter',P2099:'Bank 2 running rich after the catalytic converter',P2101:'Electronic throttle motor circuit range',P2111:'Electronic throttle stuck open',P2112:'Electronic throttle stuck closed',P2135:'Throttle position sensors 1 and 2 disagree',P2138:'Gas pedal sensors 1 and 2 disagree',
+ P2181:'Cooling system performance (engine not reaching or holding temperature)',P2195:'Bank 1 upstream O2 sensor stuck lean',P2196:'Bank 1 upstream O2 sensor stuck rich',P2197:'Bank 2 upstream O2 sensor stuck lean',P2198:'Bank 2 upstream O2 sensor stuck rich',P2302:'Ignition coil 1 secondary circuit',P2503:'Charging system voltage low',P2504:'Charging system voltage high',
+ P1105:'Barometric pressure solenoid circuit (Chrysler)',P1192:'Intake air temp sensor reading low (Chrysler)',P1193:'Intake air temp sensor reading high (Chrysler)',P1282:'Fuel pump relay circuit (Chrysler)',P1294:'Target idle not reached (Chrysler)',P1388:'Auto shutdown relay circuit (Chrysler)',P1389:'No voltage from auto shutdown relay (Chrysler)',
+ P1391:'Intermittent loss of cam or crank sensor signal (Chrysler)',P1398:'Misfire learning at its limit, check crank sensor (Chrysler)',P1494:'EVAP leak detection pump switch or mechanical fault (Chrysler)',P1495:'EVAP leak detection pump solenoid circuit (Chrysler)',P1496:'5-volt sensor supply too low (Chrysler)',P1521:'Wrong engine oil viscosity detected (Chrysler)',
+ P1594:'Charging system voltage too high (Chrysler)',P1682:'Charging system voltage too low (Chrysler)',P1687:'No message from the instrument cluster (Chrysler)',P1693:'Another module has a code stored (Chrysler, check all modules)',P1696:'Engine computer memory write denied (Chrysler)',P1698:'No messages from the transmission computer (Chrysler)',
+ P1756:'Transmission governor pressure not reaching target (Chrysler)',P1762:'Transmission governor pressure sensor offset (Chrysler)',P1763:'Transmission governor pressure sensor voltage high (Chrysler)',P1764:'Transmission governor pressure sensor voltage low (Chrysler)',P1765:'Transmission 12-volt supply relay circuit (Chrysler)',P1899:'Park/neutral switch stuck (Chrysler)',
+ B2213:'Instrument cluster (CCN) internal fault',B162C:'Low beam circuit high (front control module)',B1630:'Low beam circuit high (front control module)',C1504:'Tire pressure sensor 4 not transmitting'
+});
+const DTC_AREA=d=>{const k=d[0],n=parseInt(d.slice(1,3),10);
+ if(k==='B')return 'Body (lights, cluster, doors, airbags, HVAC)';if(k==='C')return 'Chassis (ABS, tire pressure, steering)';if(k==='U')return 'Network (modules not talking to each other)';
+ if(d[1]==='1'||d[1]==='3')return 'Manufacturer-specific engine or transmission code';
+ const m={0:'Fuel and air metering',1:'Fuel and air metering',2:'Fuel injectors',3:'Ignition or misfire',4:'Emissions controls',5:'Speed, idle and auxiliary inputs',6:'Engine computer and outputs',7:'Transmission',8:'Transmission',9:'Transmission'};
+ return m[parseInt(d[2],10)]||'Engine';};
+window.OBD={PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
 })();
