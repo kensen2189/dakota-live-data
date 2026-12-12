@@ -142,11 +142,14 @@ async function recStop(){
 }
 function recKeys(){return O.PIDS.filter(p=>!st.sup||st.sup.has(p.pid)).map(p=>p.key)}
 function showSaved(r){const s=$('saved');s.hidden=false;
+ const n=ls.get('dakRecCount',0)+1;ls.set('dakRecCount',n);const askOdo=n%3===1;
  s.innerHTML=`<h3>✓ Recording saved</h3><div class="sub">${esc(r.name)} · ${dur(r.end-r.start)} · ${r.keys.length} sensors · ${r.rows.length.toLocaleString()} rows</div>
- <div class="acts"><button class="pri" data-sv="share">Send to Claude</button><button data-sv="csv">Download CSV</button></div>
- <ol class="sub"><li><b>Send to Claude</b>: your phone's share menu opens. Pick the <b>Claude</b> app, then type your question and send.</li><li><b>Download CSV</b>: saves the file to Downloads. In Claude, tap <b>+</b> then <b>Files</b> to attach it.</li><li>It's also saved under <b>Logs</b>, so you can send it later.</li></ol>`;
+ <div class="acts"><button class="pri" data-sv="csv">Download CSV</button><button data-sv="share">Share…</button></div>
+ ${askOdo?`<div class="odo"><label>Quick check: what's the odometer right now? <input id="odoIn" inputmode="numeric" placeholder="e.g. 144500"></label> <button data-sv="odo">Save</button></div>`:''}
+ <ol class="sub"><li>Tap <b>Download CSV</b>. It saves to your Downloads folder.</li><li>Open your <b>Dakota</b> project in the Claude app, tap <b>+</b>, then attach the file from Downloads.</li><li><b>Share…</b> also works, but the Claude app opens it in a new chat, not your project.</li></ol>`;
  st.lastLog=r;s.scrollIntoView({behavior:'smooth',block:'center'})}
 $('saved').addEventListener('click',async e=>{const b=e.target.closest('[data-sv]');if(!b)return;const l=st.lastLog;if(!l){toast('Open Logs to find it');return}
+ if(b.dataset.sv==='odo'){const v=parseInt(($('odoIn').value||'').replace(/\D/g,''),10);if(!v){toast('Type the miles first');return}l.odo=v;ls.set('dakOdo',{mi:v,at:Date.now()});await db.put(l);b.closest('.odo').innerHTML='<span class="sub">Odometer saved: '+v.toLocaleString()+' mi</span>';toast('Odometer saved');return}
  if(b.dataset.sv==='share')share(l);else{download(fname(l),csv(l));toast('Saved to Downloads')}});
 function recRow(){const r=st.rec,now=Date.now(),prev=r.last||r.start-1000;r.rows.push([now,...r.keys.map(k=>(st.ts[k]||0)>prev?(st.vals[k]??null):null)]);r.last=now}
 function defaultName(){const h=new Date().getHours();return (h<11?'Morning':h<17?'Afternoon':'Evening')+' drive'}
@@ -198,20 +201,23 @@ async function readCodesInn(quiet,bg){
  try{
   log(bg?'Code scan running in the background, between live readings…':'Scanning every module the dongle knows (about a minute)…');
   let list;try{list=await job(()=>e.modules())}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
+  const absent=new Set(ls.get('dakAbsent',[]));
+  if(bg){const skip=list.filter(m=>absent.has(m.id));if(skip.length)log(`  Skipping ${skip.length} module(s) that never answer: ${skip.map(m=>O.modName(m.id)).join(', ')}`);list=list.filter(m=>!absent.has(m.id))}
   for(const m of list){
    if(st.elm!==e)break;
    n++;const name=O.modName(m.id);show(`Scanning modules ${n} of ${list.length}: ${name}…`);
    let r=null,err='';
-   await job(async()=>{for(let t=0;t<2&&!(r&&r.ok);t++){
+   await job(async()=>{for(let t=0;t<2&&!(r&&r.ok)&&!(r&&!r.ok&&bg);t++){
     if(t){log(`  ${name}: trying once more`);try{await e.modules()}catch(x){}}
     try{r=await e.moduleCodes(m)}catch(x){err=x.message}}});
    const row={name,status:'',codes:[]};scan.push(row);
    if(!r){row.status='timeout';log(`  ${name}: no reply (${err})`)}
-   else if(!r.ok){row.status='absent';log(`  ${name}: no answer (may not be on this truck)`)}
+   else if(!r.ok){row.status='absent';absent.add(m.id);log(`  ${name}: no answer (may not be on this truck)`)}
    else{row.status=r.codes.length?'codes':'clean';row.codes=r.codes;mods.push({...m,name,codes:r.codes});
     log(`  ${name}: ${r.codes.length?r.codes.map(c=>c.d+(c.active?' active':' stored')+' (status 0x'+c.status.toString(16).padStart(2,'0')+')').join(', '):'no codes'}`);
-    for(const c of r.codes)items.push({d:c.d,cls:c.active?'active':'stored',lab:c.active?'Active':'Stored',mod:name})}
-   if(bg)await O.sleep(5000); // let the gauges run between modules
+    for(const c of r.codes)items.push({d:c.d,cls:c.active?'active':'stored',lab:c.active?'Active':'Stored',mod:name+' · status 0x'+c.status.toString(16).padStart(2,'0')})}
+   if(r&&r.ok)absent.delete(m.id);ls.set('dakAbsent',[...absent]);
+   if(bg)await O.sleep(15000); // let the gauges run between modules
   }
  }finally{st.scanning=false;st.scanMsg=''}
  if(st.elm!==e)return;
@@ -273,17 +279,19 @@ $('presets').addEventListener('click',e=>{const p=e.target.dataset.p;if(p===unde
 // ---------- logs, CSV, summary ----------
 const dur=ms=>{const s=Math.round(ms/1000);return s<60?s+' s':Math.floor(s/60)+' min'+(s%60?' '+s%60+' s':'')};
 function csv(l){
- const head=['time','seconds',...l.keys.map(k=>K(k).label+(K(k).unit?' ('+K(k).unit+')':'')),'mark'];
+ const head=['local time','time (UTC)','seconds',...l.keys.map(k=>K(k).label+(K(k).unit?' ('+K(k).unit+')':'')),'mark'];
  const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
  const marks=[...(l.marks||[])];
- const rows=l.rows.map(r=>{const m=marks.length&&marks[0].t<=r[0]?marks.shift().note:'';return [new Date(r[0]).toISOString(),((r[0]-l.start)/1000).toFixed(1),...r.slice(1).map((v,i)=>v==null?'':typeof v==='number'?v.toFixed(Math.max(K(l.keys[i]).dp??0,1)):v),m]});
+ const rows=l.rows.map(r=>{const m=marks.length&&marks[0].t<=r[0]?marks.shift().note:'';return [loc(r[0]),new Date(r[0]).toISOString(),((r[0]-l.start)/1000).toFixed(1),...r.slice(1).map((v,i)=>v==null?'':typeof v==='number'?v.toFixed(Math.max(K(l.keys[i]).dp??0,1)):v),m]});
+ head.push('odometer (mi)');rows.forEach((r,i)=>r.push(i===0&&l.odo?l.odo:''));
  return [head,...rows].map(r=>r.map(x=>q(String(x))).join(',')).join('\n');
 }
-const fname=l=>'dakota-'+new Date(l.start).toLocaleDateString('en-CA')+'-'+l.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
+function loc(t){const d=new Date(t),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`}
+const fname=l=>'dakota-'+loc(l.start).slice(0,16).replace(' ','-').replace(':','')+'-'+l.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
 function summary(l){
  const pad=(s,n)=>String(s).padEnd(n),lines=[];
  lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:''));
- if(l){lines.push(`Log: ${l.name} · ${new Date(l.start).toLocaleString()} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
+ if(l){lines.push(`Log: ${l.name} · ${loc(l.start)}${l.odo?' · odometer '+l.odo.toLocaleString()+' mi':''} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
   lines.push(pad('Sensor',30)+pad('min',10)+pad('avg',10)+'max');
   l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);if(s.length)lines.push(pad(p.label,30)+[...new Set(s)].join(', '));return}
    const d=p.dp??1;lines.push(pad(p.label+(p.unit?' '+p.unit:''),30)+pad(Math.min(...v).toFixed(d),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(d),10)+Math.max(...v).toFixed(d))});
@@ -303,7 +311,7 @@ async function share(l){const f=new File([csv(l)],fname(l),{type:'text/csv'});
 let logs=[];
 async function drawLogs(){
  try{logs=(await db.all()).sort((a,b)=>b.start-a.start)}catch(e){logs=[]}
- $('logList').innerHTML=logs.length?logs.map(l=>`<div class="card log"><div><h3>${esc(l.name)}${l.demo?' <span class="tag pending">demo</span>':''}</h3><div class="sub">${new Date(l.start).toLocaleString()} · ${dur((l.end||l.start)-l.start)} · ${l.keys.length} sensors · ${l.rows.length.toLocaleString()} rows${l.marks&&l.marks.length?' · '+l.marks.length+' marks':''}</div></div><div class="acts"><button data-a="ask" data-id="${l.id}">Ask Claude</button><button class="pri" data-a="share" data-id="${l.id}">Send to Claude</button><button data-a="csv" data-id="${l.id}">Download CSV</button><button data-a="ren" data-id="${l.id}">Rename</button><button data-a="del" data-id="${l.id}">Delete</button></div></div>`).join(''):'<div class="card"><b>No logs yet.</b> <span class="sub">Connect, then tap Start recording on the dashboard.</span></div>';
+ $('logList').innerHTML=logs.length?logs.map(l=>`<div class="card log"><div><h3>${esc(l.name)}${l.demo?' <span class="tag pending">demo</span>':''}</h3><div class="sub">${new Date(l.start).toLocaleString()} · ${dur((l.end||l.start)-l.start)} · ${l.keys.length} sensors · ${l.rows.length.toLocaleString()} rows${l.odo?' · '+l.odo.toLocaleString()+' mi':''}${l.marks&&l.marks.length?' · '+l.marks.length+' marks':''}</div></div><div class="acts"><button data-a="ask" data-id="${l.id}">Ask Claude</button><button class="pri" data-a="csv" data-id="${l.id}">Download CSV</button><button data-a="share" data-id="${l.id}">Share…</button><button data-a="ren" data-id="${l.id}">Rename</button><button data-a="del" data-id="${l.id}">Delete</button></div></div>`).join(''):'<div class="card"><b>No logs yet.</b> <span class="sub">Connect, then tap Start recording on the dashboard.</span></div>';
  drawAskSel();
 }
 $('logList').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const l=logs.find(x=>String(x.id)===b.dataset.id);if(!l)return;
@@ -389,5 +397,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 15. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 16. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
