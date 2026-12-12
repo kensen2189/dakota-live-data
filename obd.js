@@ -77,7 +77,8 @@ class BLE{
   await sleep(300);
  }
  async write(s){const b=enc.encode(s);for(let i=0;i<b.length;i+=20){const ch=b.slice(i,i+20);
-  const w=this.mode==='fast'&&this.tx.writeValueWithoutResponse?this.tx.writeValueWithoutResponse(ch):this.tx.writeValueWithResponse?this.tx.writeValueWithResponse(ch):this.tx.writeValue(ch);
+  let md=this.mode;if(md==='alt'){md=this.flip=this.flip==='fast'?'resp':'fast'}
+  const w=md==='fast'&&this.tx.writeValueWithoutResponse?this.tx.writeValueWithoutResponse(ch):this.tx.writeValueWithResponse?this.tx.writeValueWithResponse(ch):this.tx.writeValue(ch);
   const r=await Promise.race([w.then(()=>'ok'),sleep(2000).then(()=>'slow')]);
   if(r==='slow'){this.log&&this.log('  The Bluetooth write did not finish (mode '+this.mode+')');if(this.mode==='resp'&&this.tx.properties.writeWithoutResponse){this.mode='fast';this.log&&this.log('  Switching to write mode fast')}}}}
  async reconnect(){this.relinking=true;try{try{this.dev.gatt.disconnect()}catch(e){}await sleep(200);const g=await this.dev.gatt.connect();const sv=await g.getPrimaryService(this.rx.service.uuid);const rx=await sv.getCharacteristic(this.rx.uuid),tx=await sv.getCharacteristic(this.tx.uuid);this.rx=rx;this.tx=tx;await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;this.onData&&this.onData(dec.decode(v),new Uint8Array(v.buffer,v.byteOffset,v.byteLength))})}finally{this.relinking=false}}
@@ -150,6 +151,7 @@ class ELM{
   await sleep(300);this.buf='';
   // Second command is the real test: this dongle has answered once and then gone quiet.
   let r1=await tryc('ATE0');
+  if(r1===null&&this.t.modes&&this.t.modes().length>1){this.t.flip=this.t.mode;this.t.mode='alt';L('Trying: switch write type on every command');r1=await tryc('ATE0');if(r1!==null){L('Switching write type fixed it');r1=await tryc('ATL0');L('Check, second command: '+(r1?'answered':'no answer'));if(r1===null){r1=await tryc('ATL0');L('Check again: '+(r1?'answered':'no answer'))}if(r1===null)this.t.mode='resp'}}
   if(r1===null&&this.t.rearm){L('Trying: re-arm listening before each command');this.rearm=true;r1=await tryc('ATE0');if(r1!==null)L('Re-arming fixed it');else this.rearm=false}
   if(r1===null){L('Trying: 1.5 second pause before each command');this.gap=1500;r1=await tryc('ATE0',4000);if(r1!==null)L('The pause fixed it');else this.gap=0}
   if(r1===null&&this.t.modes&&this.t.modes().length>1){const m=this.t.mode;this.t.mode=m==='resp'?'fast':'resp';L('Trying: write mode '+this.t.mode);r1=await tryc('ATE0');if(r1!==null)L('Write mode '+this.t.mode+' fixed it');else this.t.mode=m}
