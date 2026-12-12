@@ -26,3 +26,5 @@ These dongles don't really speak ELM327. They use Innova's own binary protocol o
   - `[04 00 06 sys mod]` erases them.
 
 Files: `obd.js` (Bluetooth, ELM327 commands, decoding), `app.js` (screens), `style.css`.
+
+See [REGISTER.md](REGISTER.md) for every value the page reads, where it comes from, its formula, and what is not available through this dongle.

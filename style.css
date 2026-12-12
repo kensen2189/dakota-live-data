@@ -120,3 +120,8 @@ textarea{resize:vertical}
 .saved .odo{margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center}.saved .odo input{width:130px;margin-left:6px}
 .num.wait{font-size:15px;color:var(--dim);font-weight:500}
 .batt{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}.batt.on{border-left:4px solid var(--red)}.batt .res b{font-size:20px}.batt .res{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%;margin-top:8px}
+
+.kind{font-size:10px;font-weight:600;padding:1px 5px;border-radius:6px;margin-left:4px;vertical-align:1px;text-transform:none;letter-spacing:0}
+.k-measured{background:#1f6f4a33;color:#5fd39a}.k-calculated{background:#2b5fa833;color:#7fb0f0}
+.k-commanded{background:#a8722b33;color:#f0b46f}.k-status{background:#88888833;color:#bbb}
+.kindkey{margin:10px 0 4px}

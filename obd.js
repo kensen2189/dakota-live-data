@@ -44,6 +44,34 @@ const PIDS=[
  ['30','warm','Warm-ups since codes cleared','','Emissions',1,a=>a,0,[255,0]],
  ['42','volt','Module voltage','V','Electrical',2,(a,b)=>(a*256+b)/1000,2,[14400,80]]
 ].map(r=>({pid:r[0],key:r[1],label:r[2],unit:r[3],group:r[4],bytes:r[5],dec:r[6],dp:r[7],sim:r[8]}));
+// What each value is. measured = a sensor reading; calculated = the PCM works it out from other inputs;
+// commanded = what the PCM is asking for, not a sensor; status = a state or a counter.
+// f = SAE J1979 formula (A, B = data bytes).
+const META={
+ '0C':['measured','(256A+B)/4','Crank sensor'],'0D':['measured','A km/h, shown in mph','Speed sensor'],
+ '04':['calculated','100A/255','PCM load model'],'43':['calculated','100(256A+B)/255','PCM load model'],
+ '0E':['commanded','A/2-64 degrees','Spark timing the PCM commands'],'1F':['status','256A+B seconds','Counter'],
+ '05':['measured','A-40 C, shown in F','Coolant sensor'],'0F':['measured','A-40 C, shown in F','Intake air sensor'],
+ '46':['measured','A-40 C, shown in F','Outside temp sensor, via the bus'],
+ '3C':['calculated','(256A+B)/10-40 C','Modeled: no catalyst temp sensor. B1 and B2 read the same on the truck'],
+ '3D':['calculated','(256A+B)/10-40 C','Modeled: no catalyst temp sensor. B1 and B2 read the same on the truck'],
+ '0B':['measured','A kPa','MAP sensor'],'33':['calculated','A kPa','Chrysler learns baro from the MAP sensor at key-on and wide-open throttle'],
+ '10':['measured','(256A+B)/100 g/s','Not on this truck (speed-density, no MAF)'],
+ '11':['measured','100A/255','Throttle sensor'],'45':['calculated','100A/255','Throttle relative to its learned closed position'],
+ '4C':['commanded','100A/255','Electronic throttle target'],'49':['measured','100A/255','Pedal sensor 1'],
+ '4A':['measured','100A/255','Pedal sensor 2'],'47':['measured','100A/255','Throttle sensor 2'],
+ '2C':['commanded','100A/255','EGR command (this engine has no EGR valve, reads about 0)'],'2D':['calculated','(A-128)*100/128','EGR error'],
+ '06':['calculated','(A-128)*100/128','PCM fuel correction'],'08':['calculated','(A-128)*100/128','PCM fuel correction'],
+ '07':['calculated','(A-128)*100/128','PCM learned fuel correction'],'09':['calculated','(A-128)*100/128','PCM learned fuel correction'],
+ '03':['status','bit field A','Open or closed loop'],'44':['commanded','(256A+B)/32768','Air/fuel ratio target'],
+ '2F':['measured','100A/255','Fuel level sender'],
+ '14':['measured','A/200 V','Upstream O2 sensor'],'18':['measured','A/200 V','Upstream O2 sensor'],
+ '15':['measured','A/200 V','Downstream O2 sensor'],'19':['measured','A/200 V','Downstream O2 sensor'],
+ '2E':['commanded','100A/255','Purge valve duty'],'32':['measured','signed(256A+B)/4 Pa','Not on this truck'],
+ '21':['status','256A+B km, shown in mi','Counter'],'31':['status','256A+B km, shown in mi','Counter'],'30':['status','A','Counter'],
+ '42':['measured','(256A+B)/1000 V','Voltage the PCM sees']
+};
+PIDS.forEach(p=>{const m=META[p.pid]||['measured','',''];p.kind=m[0];p.formula=m[1];p.src=m[2]});
 const BY_KEY={},BY_PID={};PIDS.forEach(p=>{BY_KEY[p.key]=p;BY_PID[p.pid]=p});
 
 const show=x=>JSON.stringify(x),hexs=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join(' ');
@@ -282,6 +310,14 @@ class INN{
   }
   if(c==='0902')return this.vin?['VIN '+this.vin]:['NO DATA'];
   throw new Error('Innova mode can not send '+c);
+ }
+ // Experimental, read-only: the same single-read sequence, with another OBD mode in the byte that holds 01 for live data.
+ // Used to see whether the dongle passes Mode 06 (on-board test results, incl. misfire counts). Returns the raw reply.
+ async probe(mode,pid,ms=3000){
+  await this.cmd(0x43,[],ms);
+  let r;try{await this.cmd(0x42,[0x32,0x00,mode,pid],ms);r=await this.cmd(0x45,[],ms,0x46)}
+  finally{try{await this.cmd(0x43,[],ms)}catch(e){}}
+  return {type:r.type,d:r.d,raw:hx(r.type)+' '+r.d.map(hx).join(' ')};
  }
  // Battery voltage measured by the dongle itself at the OBD plug (what RS2's battery and alternator tests use). Answers in about 20 ms.
  async battV(){const r=await this.cmd(0x3c,[0x02],1500);if(r.type!==0xda||r.d.length<2)throw new Error('No voltage reading');return (r.d[0]|r.d[1]<<8)/1000}

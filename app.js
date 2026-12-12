@@ -249,18 +249,33 @@ async function pidSweep(){
  $('sweepTxt').textContent=`Done. ${found.length} sensor numbers answered: ${found.join(' ')}. Details are in the test log below.`;tl('Sweep finished: '+found.join(' '));
 }
 const hx2=n=>n.toString(16).toUpperCase().padStart(2,'0');
+async function m06Probe(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(!e.probe){toast('This needs the Maddox in Innova mode');return}
+ $('m06Btn').disabled=true;let got=0;
+ const ask=[[0x00,'supported test list'],[0xA1,'misfire, all cylinders'],...[1,2,3,4,5,6,7,8].map(n=>[0xA1+n,'misfire, cylinder '+n])];
+ try{for(const [mid,what] of ask){
+  $('m06Txt').textContent=`Asking Mode 06 ${hx2(mid)} (${what})…`;
+  await job(async()=>{try{const r=await e.probe(0x06,mid,3000);const ans=r.type===0xda&&r.d[0]===0x06;if(ans)got++;tl(`Mode 06 ${hx2(mid)} ${what}: ${ans?'answered':r.type===0xda?'reply came back marked as mode '+hx2(r.d[0]||0)+', so the dongle likely ignored the mode':'refused'} (raw ${r.raw})`)}catch(x){tl(`Mode 06 ${hx2(mid)} ${what}: no answer (${x.message})`)}});
+  if(mid===0x00&&!got){tl('Mode 06: the dongle did not pass the first request, so the rest were skipped.');break}}}
+ catch(x){tl('Mode 06: '+x.message)}
+ $('m06Btn').disabled=false;
+ $('m06Txt').textContent=got?`${got} answers came back. Send me the test log so I can decode them.`:'The dongle did not pass Mode 06. Misfire counts are not reachable through it.';
+}
+$('m06Btn').addEventListener('click',m06Probe);
+
 $('sweepBtn').addEventListener('click',pidSweep);setTimeout(drawBatt,0);
 function recKeys(){return O.PIDS.filter(p=>!st.sup||st.sup.has(p.pid)).map(p=>p.key)}
 function showSaved(r){const s=$('saved');s.hidden=false;
  const n=ls.get('dakRecCount',0)+1;ls.set('dakRecCount',n);const askOdo=n%3===1;
  s.innerHTML=`<h3>✓ Recording saved</h3><div class="sub">${esc(r.name)} · ${dur(r.end-r.start)} · ${r.keys.length} sensors · ${r.rows.length.toLocaleString()} rows</div>
- <div class="acts"><button class="pri" data-sv="csv">Download CSV</button><button data-sv="share">Share…</button></div>
+ <div class="acts"><button class="pri" data-sv="csv">Download CSV</button><button data-sv="json">JSON</button><button data-sv="share">Share…</button></div>
  ${askOdo?`<div class="odo"><label>Quick check: what's the odometer right now? <input id="odoIn" inputmode="numeric" placeholder="e.g. 144500"></label> <button data-sv="odo">Save</button></div>`:''}
  <ol class="sub"><li>Tap <b>Download CSV</b>. It saves to your Downloads folder.</li><li>Open your <b>Dakota</b> project in the Claude app, tap <b>+</b>, then attach the file from Downloads.</li><li><b>Share…</b> also works, but the Claude app opens it in a new chat, not your project.</li></ol>`;
  st.lastLog=r;s.scrollIntoView({behavior:'smooth',block:'center'})}
 $('saved').addEventListener('click',async e=>{const b=e.target.closest('[data-sv]');if(!b)return;const l=st.lastLog;if(!l){toast('Open Logs to find it');return}
  if(b.dataset.sv==='odo'){const v=parseInt(($('odoIn').value||'').replace(/\D/g,''),10);if(!v){toast('Type the miles first');return}l.odo=v;ls.set('dakOdo',{mi:v,at:Date.now()});await db.put(l);b.closest('.odo').innerHTML='<span class="sub">Odometer saved: '+v.toLocaleString()+' mi</span>';toast('Odometer saved');return}
- if(b.dataset.sv==='share')share(l);else{download(fname(l),csv(l));toast('Saved to Downloads')}});
+ if(b.dataset.sv==='share')share(l);else if(b.dataset.sv==='json'){download(fname(l).replace(/\.csv$/,'.json'),json(l));toast('Saved to Downloads')}else{download(fname(l),csv(l));toast('Saved to Downloads')}});
 function recRow(){const r=st.rec,now=Date.now(),prev=r.last||r.start-1000;r.rows.push([now,...r.keys.map(k=>(st.ts[k]||0)>prev?(st.vals[k]??null):null)]);r.last=now}
 function defaultName(){const h=new Date().getHours();return (h<11?'Morning':h<17?'Afternoon':'Evening')+' drive'}
 function drawRec(){
@@ -278,7 +293,7 @@ const isOn=k=>active().includes(k);
 function age(k){const t=st.ts[k];if(!t)return'';const s=Math.round((Date.now()-t)/1000);return s>=8?` · ${s}s ago`:''}
 function groups(){
  const keys=active();const g=[...new Set(O.PIDS.map(p=>p.group))];
- $('groups').innerHTML=keys.length?g.map(c=>{const l=O.PIDS.filter(p=>p.group===c&&keys.includes(p.key));return l.length?`<div class="grp"><h3>${c}</h3><div class="dense">${l.map(p=>`<div class="cell"><span class="lab">${p.label}</span>${st.vals[p.key]==null&&st.elm?`<span class="num wait">waiting…</span><div class="mm">read in turn, every few seconds</div></div>`:`<span class="num">${fmt(p.key,st.vals[p.key])}</span><span class="u">${p.unit}</span><div class="mm">${mm(p.key)}${age(p.key)}</div></div>`}`).join('')}</div></div>`:''}).join(''):'<p class="empty">No sensors picked. Choose some under Sensors.</p>';
+ $('groups').innerHTML=keys.length?g.map(c=>{const l=O.PIDS.filter(p=>p.group===c&&keys.includes(p.key));return l.length?`<div class="grp"><h3>${c}</h3><div class="dense">${l.map(p=>`<div class="cell"><span class="lab">${p.label} <span class="kind k-${p.kind}" title="${esc(p.src)}">${p.kind}</span></span>${st.vals[p.key]==null&&st.elm?`<span class="num wait">waiting…</span><div class="mm">read in turn, every few seconds</div></div>`:`<span class="num">${fmt(p.key,st.vals[p.key])}</span><span class="u">${p.unit}</span><div class="mm">${mm(p.key)}${age(p.key)}</div></div>`}`).join('')}</div></div>`:''}).join(''):'<p class="empty">No sensors picked. Choose some under Sensors.</p>';
 }
 function ess(){$('ess').innerHTML=E.map(k=>{const p=K(k),h=st.hist[k]||[],on=isOn(k);return `<div class="cell${on?'':' off'}"><span class="lab">${p.label}</span><span class="num">${on?fmt(k,st.vals[k]):'–'}</span><span class="u">${p.unit}</span>${on?`<svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h),Math.max(...h))}"/></svg>`:'<div class="mm">Not picked in Sensors</div>'}</div>`}).join('')}
 function mult(){const box=$('mult');const w=Math.max(200,(box.clientWidth||600)-140);const C=['var(--red)','var(--ink)'];
@@ -397,6 +412,20 @@ function csv(l){
  head.push('odometer (mi)');rows.forEach((r,i)=>r.push(i===0&&l.odo?l.odo:''));
  return [head,...rows].map(r=>r.map(x=>q(String(x))).join(',')).join('\n');
 }
+// Same data as the CSV plus what each value is, the codes and the test results, for tools and for Claude.
+function json(l){
+ const sens=l.keys.map(k=>{const p=K(k);return {key:k,pid:p.pid,label:p.label,unit:p.unit,kind:p.kind,formula:p.formula,source:p.src}});
+ const marks=l.marks||[];
+ return JSON.stringify({format:'dakota-live-data log v1',vehicle:'2008 Dodge Dakota 4.7L V8',name:l.name,
+  start_local:loc(l.start),start_utc:new Date(l.start).toISOString(),end_utc:new Date(l.end||l.start).toISOString(),
+  odometer_mi:l.odo||null,demo:!!l.demo,
+  note:'Each row holds only values read fresh since the previous row. A missing key means not read in that second, not zero.',
+  sensors:sens,
+  rows:l.rows.map(r=>{const o={t:loc(r[0]),s:+((r[0]-l.start)/1000).toFixed(1)};r.slice(1).forEach((v,i)=>{if(v!=null)o[l.keys[i]]=v});return o}),
+  marks:marks.map(m=>({t:loc(m.t),s:+((m.t-l.start)/1000).toFixed(1),note:m.note})),
+  codes:l.codes||null,monitors:l.mon||null,
+  battery_checks:ls.get('dakBatt',[]).slice(-3),alternator_tests:ls.get('dakAlt',[]).slice(-3)},null,1);
+}
 function loc(t){const d=new Date(t),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`}
 const fname=l=>'dakota-'+loc(l.start).slice(0,16).replace(' ','-').replace(':','')+'-'+l.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
 function summary(l){
@@ -416,18 +445,18 @@ function summary(l){
  lines.push('','Question: anything here look off for this engine?');
  return lines.join('\n');
 }
-function download(name,text){const u=URL.createObjectURL(new Blob([text],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}
+function download(name,text){const u=URL.createObjectURL(new Blob([text],{type:name.endsWith('.json')?'application/json':'text/csv'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}
 async function share(l){const f=new File([csv(l)],fname(l),{type:'text/csv'});
  if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:l.name,text:summary(l)})}catch(e){if(e.name!=='AbortError')toast('Share failed')}}
  else{download(fname(l),csv(l));toast('Sharing not available here, so it downloaded instead')}}
 let logs=[];
 async function drawLogs(){
  try{logs=(await db.all()).sort((a,b)=>b.start-a.start)}catch(e){logs=[]}
- $('logList').innerHTML=logs.length?logs.map(l=>`<div class="card log"><div><h3>${esc(l.name)}${l.demo?' <span class="tag pending">demo</span>':''}</h3><div class="sub">${new Date(l.start).toLocaleString()} · ${dur((l.end||l.start)-l.start)} · ${l.keys.length} sensors · ${l.rows.length.toLocaleString()} rows${l.odo?' · '+l.odo.toLocaleString()+' mi':''}${l.marks&&l.marks.length?' · '+l.marks.length+' marks':''}</div></div><div class="acts"><button data-a="ask" data-id="${l.id}">Ask Claude</button><button class="pri" data-a="csv" data-id="${l.id}">Download CSV</button><button data-a="share" data-id="${l.id}">Share…</button><button data-a="ren" data-id="${l.id}">Rename</button><button data-a="del" data-id="${l.id}">Delete</button></div></div>`).join(''):'<div class="card"><b>No logs yet.</b> <span class="sub">Connect, then tap Start recording on the dashboard.</span></div>';
+ $('logList').innerHTML=logs.length?logs.map(l=>`<div class="card log"><div><h3>${esc(l.name)}${l.demo?' <span class="tag pending">demo</span>':''}</h3><div class="sub">${new Date(l.start).toLocaleString()} · ${dur((l.end||l.start)-l.start)} · ${l.keys.length} sensors · ${l.rows.length.toLocaleString()} rows${l.odo?' · '+l.odo.toLocaleString()+' mi':''}${l.marks&&l.marks.length?' · '+l.marks.length+' marks':''}</div></div><div class="acts"><button data-a="ask" data-id="${l.id}">Ask Claude</button><button class="pri" data-a="csv" data-id="${l.id}">Download CSV</button><button data-a="json" data-id="${l.id}">JSON</button><button data-a="share" data-id="${l.id}">Share…</button><button data-a="ren" data-id="${l.id}">Rename</button><button data-a="del" data-id="${l.id}">Delete</button></div></div>`).join(''):'<div class="card"><b>No logs yet.</b> <span class="sub">Connect, then tap Start recording on the dashboard.</span></div>';
  drawAskSel();
 }
 $('logList').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const l=logs.find(x=>String(x.id)===b.dataset.id);if(!l)return;
- if(b.dataset.a==='csv')download(fname(l),csv(l));
+ if(b.dataset.a==='csv')download(fname(l),csv(l));if(b.dataset.a==='json')download(fname(l).replace(/\.csv$/,'.json'),json(l));
  if(b.dataset.a==='share')share(l);
  if(b.dataset.a==='ask'){askPick=String(l.id);location.hash='ask'}
  if(b.dataset.a==='del')ask('Delete this log?',`"${l.name}" will be removed from this browser. Download the CSV first if you want to keep a copy.`,'Delete',async()=>{await db.del(l.id);drawLogs()});
@@ -509,5 +538,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 21. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 22. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
