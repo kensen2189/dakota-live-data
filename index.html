@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <header>
@@ -98,7 +98,7 @@
    <p>1. Plug the dongle into the port under the dash and turn the key to On (engine running is fine).</p>
    <p>2. Close RepairSolutions2 completely. Only one app can use the dongle at a time.</p>
    <p>3. Tap Bluetooth, then pick the dongle from the list Chrome shows.</p>
-   <div class="row"><button class="pri" id="bleBtn">Bluetooth</button><button id="serBtn" class="g-only">Classic Bluetooth (computer)</button><button id="demoBtn">Demo truck</button><button id="discBtn">Disconnect</button></div>
+   <div class="row"><button class="pri" id="bleBtn">Bluetooth</button><button id="serBtn" class="g-only">Classic Bluetooth (computer)</button><button id="bruteBtn">Brute force connect</button><button id="demoBtn">Demo truck</button><button id="discBtn">Disconnect</button></div>
    <p class="sub" style="margin-top:12px">Use the Chrome app on Android, or Chrome on a Mac. Safari and the Claude app can't use Bluetooth.</p>
    <details style="margin-top:10px"><summary>Advanced and testing</summary>
     <label class="sub" for="uuid">Extra Bluetooth service ID to try</label><input id="uuid" placeholder="e.g. 0000fff0-0000-1000-8000-00805f9b34fb">
@@ -119,6 +119,6 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="obd.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body></html>

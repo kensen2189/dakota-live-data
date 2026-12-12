@@ -25,13 +25,16 @@ const logLines=[];
 function log(t){const d=new Date();logLines.push(d.toLocaleTimeString()+'  '+t);if(logLines.length>400)logLines.shift();const e=$('clog');e.textContent=logLines.join('\n');e.scrollTop=e.scrollHeight}
 
 // ---------- connect ----------
-async function connect(T){
+async function connect(T,opt={}){
  if(st.busy)return;if(st.elm)await disconnect();
  st.busy=true;const tr=new T();let linked=null;setConn('Connecting…',false);
  try{
   await tr.open(log,(($('uuid').value||'').trim()?[$('uuid').value.trim().toLowerCase()]:[]));
   tr.onClose=()=>{if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
-  const elm=new O.ELM(tr,log);linked={tr,elm};const {sup,info}=await elm.init();elm.raw=$('rawChk').checked;
+  const elm=new O.ELM(tr,log);linked={tr,elm};st.cur_elm=elm;
+  if(opt.brute){const w=await elm.brute();if(!w)throw new Error('No working way found');}
+  else if(T===O.BLE){const saved=ls.get('dakStrat',null);if(saved){log('Using the method that worked before: write '+saved.mode+(saved.chunk==='byte'?', one byte at a time':'')+(saved.gap?', pause '+saved.gap+' ms':'')+(saved.rearm?', re-arm':'')+(saved.relink?', fresh link':''));elm.apply(saved)}}
+  const {sup,info}=await elm.init();elm.raw=$('rawChk').checked;
   st.tr=tr;st.elm=elm;st.sup=sup;st.demo=T===O.Demo;
   Object.assign(st.info,info);
   setConn((st.demo?'Demo truck':'Connected')+' · '+(info.protocol||'OBD2'),true);
@@ -45,7 +48,7 @@ async function connect(T){
   else{setConn('Not connected',false);try{await tr.close()}catch(x){}}}
  st.busy=false;route();
 }
-async function disconnect(){st.polling=false;const t=st.tr;st.elm=null;st.tr=null;st.raw=null;if(t)await t.close();setConn('Not connected',false)}
+async function disconnect(){st.polling=false;if(st.cur_elm)st.cur_elm.stopped=true;const t=st.tr;st.elm=null;st.tr=null;st.raw=null;if(t)await t.close();setConn('Not connected',false)}
 function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on)}
 
 // ---------- live polling ----------
@@ -227,6 +230,7 @@ $('vinCopy').addEventListener('click',async()=>{if(!st.info.vin){toast('Connect 
 
 // ---------- connect buttons ----------
 $('bleBtn').addEventListener('click',()=>connect(O.BLE));
+$('bruteBtn').addEventListener('click',()=>connect(O.BLE,{brute:true}));
 $('serBtn').addEventListener('click',()=>connect(O.Serial));
 $('demoBtn').addEventListener('click',()=>connect(O.Demo));
 $('discBtn').addEventListener('click',()=>{if(st.rec)recStop();disconnect();log('Disconnected by you')});
@@ -262,5 +266,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 6. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 7. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }

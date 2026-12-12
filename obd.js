@@ -72,16 +72,17 @@ class BLE{
   if(!this.rx)throw new Error('Connected, but found no data channel. Copy this log and send it to Claude.');
   log('Using '+this.rx.uuid.slice(4,8)+' to listen and '+this.tx.uuid.slice(4,8)+' to talk');
   await this.rx.startNotifications();
-  this.rx.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;this.onData&&this.onData(dec.decode(v),new Uint8Array(v.buffer,v.byteOffset,v.byteLength))});
+  this.h=e=>{const v=e.target.value;this.onData&&this.onData(dec.decode(v),new Uint8Array(v.buffer,v.byteOffset,v.byteLength))};
+  this.rx.addEventListener('characteristicvaluechanged',this.h);
   this.mode=this.tx.properties.write?'resp':'fast';log('Write mode: '+this.mode);
   await sleep(300);
  }
- async write(s){const b=enc.encode(s);for(let i=0;i<b.length;i+=20){const ch=b.slice(i,i+20);
+ async write(s){const b=enc.encode(s),n=this.chunk==='byte'?1:20;for(let i=0;i<b.length;i+=n){const ch=b.slice(i,i+n);if(n===1&&i)await sleep(15);
   let md=this.mode;if(md==='alt'){md=this.flip=this.flip==='fast'?'resp':'fast'}
   const w=md==='fast'&&this.tx.writeValueWithoutResponse?this.tx.writeValueWithoutResponse(ch):this.tx.writeValueWithResponse?this.tx.writeValueWithResponse(ch):this.tx.writeValue(ch);
   const r=await Promise.race([w.then(()=>'ok'),sleep(2000).then(()=>'slow')]);
   if(r==='slow'){this.log&&this.log('  The Bluetooth write did not finish (mode '+this.mode+')');if(this.mode==='resp'&&this.tx.properties.writeWithoutResponse){this.mode='fast';this.log&&this.log('  Switching to write mode fast')}}}}
- async reconnect(){this.relinking=true;try{try{this.dev.gatt.disconnect()}catch(e){}await sleep(200);const g=await this.dev.gatt.connect();const sv=await g.getPrimaryService(this.rx.service.uuid);const rx=await sv.getCharacteristic(this.rx.uuid),tx=await sv.getCharacteristic(this.tx.uuid);this.rx=rx;this.tx=tx;await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;this.onData&&this.onData(dec.decode(v),new Uint8Array(v.buffer,v.byteOffset,v.byteLength))})}finally{this.relinking=false}}
+ async reconnect(){this.relinking=true;try{try{this.dev.gatt.disconnect()}catch(e){}await sleep(200);const g=await this.dev.gatt.connect();const sv=await g.getPrimaryService(this.rx.service.uuid);const rx=await sv.getCharacteristic(this.rx.uuid),tx=await sv.getCharacteristic(this.tx.uuid);try{this.rx.removeEventListener('characteristicvaluechanged',this.h)}catch(e){}this.rx=rx;this.tx=tx;await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',this.h)}finally{this.relinking=false}}
  async rearm(){try{await this.rx.stopNotifications()}catch(e){}await sleep(60);await this.rx.startNotifications()}
  modes(){const m=[];if(this.tx.properties.write)m.push('resp');if(this.tx.properties.writeWithoutResponse)m.push('fast');return m}
  async close(){try{this.dev&&this.dev.gatt.connected&&this.dev.gatt.disconnect()}catch(e){}}
@@ -135,6 +136,26 @@ class ELM{
    (async()=>{if(this.relink&&this.t.reconnect)await this.t.reconnect();if(this.gap)await sleep(this.gap);if(this.rearm&&this.t.rearm)await this.t.rearm();return this.t.write(cmd+this.eol)})().catch(e=>{this.log('  Write failed: '+e.message)});
   }));
   this.q=p.catch(()=>{});return p;
+ }
+ apply(s){const t=this.t;if(s.mode==='alt'){t.flip=t.mode==='fast'?'fast':'resp'}t.mode=s.mode;t.chunk=s.chunk;this.gap=s.gap;this.rearm=s.rearm;this.relink=s.relink}
+ async brute(){
+  const L=this.log,t=this.t;if(!t.modes)throw new Error('Brute force needs the Bluetooth button, not Classic or Demo.');
+  const modes=t.modes();if(modes.length>1)modes.unshift('alt');
+  const list=[];
+  for(const relink of [false,true])for(const chunk of ['whole','byte'])for(const mode of modes)for(const gap of relink?[0]:[0,600,2500])for(const rearm of relink?[false]:[false,true])list.push({mode,chunk,gap,rearm,relink});
+  L('Brute force: '+list.length+' ways to try. This can take 10 minutes. Leave it alone.');
+  let i=0;
+  for(const s of list){
+   if(this.stopped)throw new Error('Stopped');
+   i++;const name=`#${i} write ${s.mode}, ${s.chunk==='byte'?'one byte at a time':'whole command'}, pause ${s.gap} ms${s.rearm?', re-arm':''}${s.relink?', fresh link each command':''}`;
+   L('Trying '+name);
+   try{await t.reconnect()}catch(e){L('  Reconnect failed: '+e.message);await sleep(2000);try{await t.reconnect()}catch(x){L('  Still cannot reconnect. Unplug the dongle for 10 seconds, plug it back in, and run Brute force again.');throw x}}
+   this.apply(s);this.buf='';
+   let ok=0;for(let k=0;k<3;k++){try{const r=await this.send('ATI',s.relink?7000:2500+s.gap);if(r.join('').includes('ELM'))ok++;else if(r.length)ok++}catch(e){}if(ok<k+1&&k>=1)break}
+   L('  → '+ok+' of 3 answered');
+   if(ok===3){L('FOUND A WORKING WAY: '+name);try{localStorage.setItem('dakStrat',JSON.stringify(s))}catch(e){}return s}
+  }
+  L('Brute force tried every way and none kept the dongle talking.');return null;
  }
  async init(){
   const L=this.log,info={};
