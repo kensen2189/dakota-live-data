@@ -80,18 +80,25 @@ async function pollInn(){
   if(typeof v==='number'){const h=st.hist[p.key]=st.hist[p.key]||[];h.push(v);if(h.length>160)h.shift()}n++};
  while(st.polling&&st.elm===e){
   if(st.pause){await e.streamStop();await st.pause;continue}
-  const pids=active().map(k=>K(k).pid);if(!pids.length){await e.streamStop();await O.sleep(400);continue}
-  const groups=[];for(let i=0;i<pids.length;i+=8)groups.push(pids.slice(i,i+8));
+  const pids=active().map(k=>K(k).pid);
+  const bg=st.rec?st.rec.keys.map(k=>K(k).pid).filter(x=>!pids.includes(x)):[];
+  if(!pids.length&&!bg.length){await e.streamStop();await O.sleep(400);continue}
+  // Plan the stream lists (the dongle takes 8 sensors per list).
+  const groups=[];
+  if(!bg.length){for(let i=0;i<pids.length;i+=8)groups.push(pids.slice(i,i+8))}
+  else if(pids.length<=6){const room=8-pids.length;for(let i=0;i<bg.length;i+=room)groups.push([...pids,...bg.slice(i,i+room)])}
+  else{for(let i=0;i<pids.length;i+=8)groups.push(pids.slice(i,i+8));for(let i=0;i<bg.length;i+=8)groups.push(bg.slice(i,i+8))}
+  const sig=pids.join()+'|'+(st.rec?st.rec.id:'');const same=()=>active().map(k=>K(k).pid).join()+'|'+(st.rec?st.rec.id:'')===sig;
   for(const g of groups){
-   if(!st.polling||st.elm!==e||st.pause)break;
+   if(!st.polling||st.elm!==e||st.pause||!same())break;
    try{await e.streamStart(g,cb)}catch(x){log('Live data: '+x.message);await O.sleep(1500);continue}
-   const sig=pids.join(),end=performance.now()+(groups.length>1?Math.max(6000,g.length*900):1e9);
-   while(st.polling&&st.elm===e&&!st.pause&&performance.now()<end&&active().map(k=>K(k).pid).join()===sig){
+   const end=performance.now()+(groups.length>1?g.length*380+1500:1e9);
+   while(st.polling&&st.elm===e&&!st.pause&&performance.now()<end&&same()){
     await O.sleep(250);const now=performance.now();
     if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
     if(st.rec&&now-lastRec>=1000){recRow();lastRec=now}
    }
-   if(groups.length>1||active().map(k=>K(k).pid).join()!==sig)await e.streamStop();
+   if(groups.length>1||!same())await e.streamStop();
   }
  }
  try{await e.streamStop()}catch(x){}
@@ -101,7 +108,7 @@ async function poll(){
  if(st.elm&&st.elm.kind==='innova'){st.polling=true;try{await pollInn()}finally{st.polling=false}return}
  st.polling=true;let n=0,t0=performance.now(),fails=0;
  while(st.polling&&st.elm){
-  const keys=active();if(!keys.length){await O.sleep(400);continue}
+  const keys=st.rec?[...new Set([...active(),...st.rec.keys])]:active();if(!keys.length){await O.sleep(400);continue}
   for(const k of keys){
    if(!st.polling||!st.elm)break;
    if(st.pause){await st.pause}
@@ -121,22 +128,30 @@ async function job(fn){let done;st.pause=new Promise(r=>done=r);try{if(st.elm&&s
 let wake=null;
 async function recStart(){
  if(!st.elm){toast('Connect first');location.hash='setup';return}
- const keys=active();st.rec={id:Date.now(),start:Date.now(),keys,rows:[],marks:[],name:defaultName()};
+ const keys=recKeys();st.rec={id:Date.now(),start:Date.now(),keys,rows:[],marks:[],name:defaultName()};$('saved').hidden=true;
  try{wake=await navigator.wakeLock.request('screen')}catch(e){}
  st.saveT=setInterval(()=>st.rec&&db.put(st.rec).catch(()=>{}),15000);
  drawRec();
 }
 async function recStop(){
  const r=st.rec;st.rec=null;clearInterval(st.saveT);try{wake&&wake.release()}catch(e){}wake=null;
- if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.demo=!!st.demo;if(r.rows.length){await db.put(r);toast('Saved to Logs')}else{db.del(r.id).catch(()=>{});toast('Nothing recorded')}}
+ if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await db.put(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
  drawRec();
 }
+function recKeys(){return O.PIDS.filter(p=>!st.sup||st.sup.has(p.pid)).map(p=>p.key)}
+function showSaved(r){const s=$('saved');s.hidden=false;
+ s.innerHTML=`<h3>✓ Recording saved</h3><div class="sub">${esc(r.name)} · ${dur(r.end-r.start)} · ${r.keys.length} sensors · ${r.rows.length.toLocaleString()} rows</div>
+ <div class="acts"><button class="pri" data-sv="share">Send to Claude</button><button data-sv="csv">Download CSV</button></div>
+ <ol class="sub"><li><b>Send to Claude</b>: your phone's share menu opens. Pick the <b>Claude</b> app, then type your question and send.</li><li><b>Download CSV</b>: saves the file to Downloads. In Claude, tap <b>+</b> then <b>Files</b> to attach it.</li><li>It's also saved under <b>Logs</b>, so you can send it later.</li></ol>`;
+ st.lastLog=r;s.scrollIntoView({behavior:'smooth',block:'center'})}
+$('saved').addEventListener('click',async e=>{const b=e.target.closest('[data-sv]');if(!b)return;const l=st.lastLog;if(!l){toast('Open Logs to find it');return}
+ if(b.dataset.sv==='share')share(l);else{download(fname(l),csv(l));toast('Saved to Downloads')}});
 function recRow(){const r=st.rec;r.rows.push([Date.now(),...r.keys.map(k=>st.vals[k]??null)])}
 function defaultName(){const h=new Date().getHours();return (h<11?'Morning':h<17?'Afternoon':'Evening')+' drive'}
 function drawRec(){
- const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');
- if(st.rec){const e=Math.floor((Date.now()-st.rec.start)/1000);$('clock').textContent=String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0');$('recTxt').textContent=`Recording · ${st.rec.keys.length} sensors · ${st.rec.rows.length.toLocaleString()} rows`}
- else{$('clock').textContent='00:00';$('recTxt').textContent=st.elm?`Live · ${active().length} sensors · ${st.rate.toFixed(1)} reads/sec · tap red to record`:'Connect to the truck, then tap red to record'}
+ const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');$('recLbl').textContent=st.rec?'Stop recording':'Start recording';
+ if(st.rec){const e=Math.floor((Date.now()-st.rec.start)/1000);$('clock').textContent=String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0');$('recTxt').textContent=`Recording all ${st.rec.keys.length} sensors · ${st.rec.rows.length.toLocaleString()} rows · tap Stop when done`}
+ else{$('clock').textContent='00:00';$('recTxt').textContent=st.elm?`Live. Recording saves every sensor the truck offers${st.sup?' ('+recKeys().length+')':''}, once a second, even ones not on screen.`:'Connect to the truck, then tap Start recording'}
 }
 $('recBtn').addEventListener('click',()=>st.rec?recStop():recStart());
 $('markBtn').addEventListener('click',()=>{if(!st.rec){toast('Start recording to mark moments');return}const note=`Mark ${st.rec.marks.length+1}`;st.rec.marks.push({t:Date.now(),note});toast(note+' saved')});
@@ -278,7 +293,7 @@ async function share(l){const f=new File([csv(l)],fname(l),{type:'text/csv'});
 let logs=[];
 async function drawLogs(){
  try{logs=(await db.all()).sort((a,b)=>b.start-a.start)}catch(e){logs=[]}
- $('logList').innerHTML=logs.length?logs.map(l=>`<div class="card log"><div><h3>${esc(l.name)}${l.demo?' <span class="tag pending">demo</span>':''}</h3><div class="sub">${new Date(l.start).toLocaleString()} · ${dur((l.end||l.start)-l.start)} · ${l.keys.length} sensors · ${l.rows.length.toLocaleString()} rows${l.marks&&l.marks.length?' · '+l.marks.length+' marks':''}</div></div><div class="acts"><button data-a="ask" data-id="${l.id}">Ask Claude</button><button data-a="csv" data-id="${l.id}">Download CSV</button><button data-a="share" data-id="${l.id}">Share</button><button data-a="ren" data-id="${l.id}">Rename</button><button data-a="del" data-id="${l.id}">Delete</button></div></div>`).join(''):'<div class="card"><b>No logs yet.</b> <span class="sub">Connect, then tap the red button on the dashboard to record.</span></div>';
+ $('logList').innerHTML=logs.length?logs.map(l=>`<div class="card log"><div><h3>${esc(l.name)}${l.demo?' <span class="tag pending">demo</span>':''}</h3><div class="sub">${new Date(l.start).toLocaleString()} · ${dur((l.end||l.start)-l.start)} · ${l.keys.length} sensors · ${l.rows.length.toLocaleString()} rows${l.marks&&l.marks.length?' · '+l.marks.length+' marks':''}</div></div><div class="acts"><button data-a="ask" data-id="${l.id}">Ask Claude</button><button class="pri" data-a="share" data-id="${l.id}">Send to Claude</button><button data-a="csv" data-id="${l.id}">Download CSV</button><button data-a="ren" data-id="${l.id}">Rename</button><button data-a="del" data-id="${l.id}">Delete</button></div></div>`).join(''):'<div class="card"><b>No logs yet.</b> <span class="sub">Connect, then tap Start recording on the dashboard.</span></div>';
  drawAskSel();
 }
 $('logList').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const l=logs.find(x=>String(x.id)===b.dataset.id);if(!l)return;
@@ -364,5 +379,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 12. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 13. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }

@@ -35,12 +35,20 @@ button.pri{background:var(--red);border-color:var(--red);color:#fff}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .rec{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;margin-bottom:14px}
-.recbtn{width:56px;height:56px;border-radius:50%;padding:0;background:var(--red);border:4px solid var(--redsoft);display:grid;place-items:center}
-.recbtn i{width:18px;height:18px;background:#fff;border-radius:3px}
+.recbtn{height:56px;border-radius:30px;padding:0 22px 0 16px;background:var(--red);border:4px solid var(--redsoft);display:flex;gap:10px;align-items:center;color:#fff;font-size:17px;font-weight:700;white-space:nowrap}
+.recbtn i{width:16px;height:16px;background:#fff;border-radius:3px;flex:none}
 .recbtn.idle i{border-radius:50%}
+.recbtn:not(.idle){animation:pulse 1.6s infinite}
+@keyframes pulse{50%{border-color:transparent}}
+.saved{border-left:4px solid #2e9d5b;margin-bottom:14px}
+.saved h3{margin:0 0 4px}
+.saved .acts{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 8px}
+.saved .acts button{flex:1 1 150px;min-height:48px;font-size:16px}
+.saved ol{margin:6px 0 0 18px;padding:0}
+.saved li{margin:3px 0}
 .big{font-size:34px;line-height:1;font-weight:700}
 .sub{font-size:14px;color:var(--dim)}
-@media(max-width:600px){.rec{grid-template-columns:auto minmax(0,1fr)}.rec .side{grid-column:1/-1}}
+@media(max-width:600px){.rec{grid-template-columns:1fr}.rec .recbtn{width:100%;justify-content:center;height:64px;font-size:19px}.rec .side{grid-column:1/-1}.rec .side button{flex:1}}
 .alert{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-left:4px solid var(--warn);margin-bottom:14px}
 .top2{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
 @media(max-width:1000px){.top2{grid-template-columns:minmax(0,1fr)}}
