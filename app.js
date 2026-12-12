@@ -50,7 +50,7 @@ async function connect(T,opt={}){
     setConn('Connected · Innova mode',true);ls.set('dakInfo',st.info);
     alertDone(true,'Connected in Innova mode. Live data is running.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
     st.busy=false;route();
-    (async()=>{await readMonitors();await readCodes(true)})();return;
+    setTimeout(async()=>{if(st.elm!==inn)return;await readMonitors();if(st.elm===inn)await readCodesInn(true,true)},8000);return;
    }catch(e){if(elm){throw e}log('Innova mode did not answer ('+e.message+'). Trying the ELM327 way.');}
   }
   elm=new O.ELM(tr,log);linked={tr,elm};st.cur_elm=elm;
@@ -183,6 +183,7 @@ function glance(){
 function alertCard(){
  const a=$('alert');
  if(!st.elm){a.innerHTML=`<div><b>Not connected.</b> <span class="sub">Plug in the dongle, key On, then connect.</span></div><button data-go="setup">Connect</button>`;return}
+ if(st.scanMsg){a.innerHTML=`<div><b>${esc(st.scanMsg)}</b> <span class="sub">Gauges keep running. Codes show up here when it finishes.</span></div><button data-go="codes">Codes</button>`;return}
  const c=st.codes,n=c?(c.items?c.items.length:c.stored.length+c.pending.length+c.perm.length):0,what=c&&c.items?'code':'engine code';
  a.innerHTML=`<div><b>${c?(n?n+' '+what+(n>1?'s':'')+(c.items?' in '+new Set(c.items.map(i=>i.mod)).size+' module'+(new Set(c.items.map(i=>i.mod)).size>1?'s':''):''):'No '+what+'s'):'Codes not read yet'}.</b> <span class="sub">${st.mon?(st.mon.mil?'Check engine light ON · ':'Check engine light off · ')+(st.mon.list.every(m=>m.status!=='Not ready')?'emissions ready':'some monitors not ready'):''}</span></div><button data-go="codes">Review codes</button>`;
 }
@@ -190,27 +191,34 @@ function liveDraw(){drawRec();if(st.cur!=='dash')return;alertCard();if(st.phone)
 setInterval(liveDraw,600);
 
 // ---------- codes ----------
-async function readCodesInn(quiet){
+async function readCodesInn(quiet,bg){
  const e=st.elm;const items=[],mods=[],scan=[];let n=0;
- await job(async()=>{
-  log('Scanning every module the dongle knows (takes 1 to 2 minutes)…');
-  let list;try{list=await e.modules()}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
-  for(const m of list){n++;const name=O.modName(m.id);$('codeWhen').textContent=`Scanning ${n} of ${list.length}: ${name}…`;
-   let r=null,err='';for(let t=0;t<2&&!(r&&r.ok);t++){if(t)log(`  ${name}: trying once more`);try{r=await e.moduleCodes(m)}catch(x){err=x.message}}
+ if(st.scanning){toast('A code scan is already running');return}
+ st.scanning=true;const show=t=>{st.scanMsg=t;$('codeWhen').textContent=t;alertCard()};
+ try{
+  log(bg?'Code scan running in the background, between live readings…':'Scanning every module the dongle knows (about a minute)…');
+  let list;try{list=await job(()=>e.modules())}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
+  for(const m of list){
+   if(st.elm!==e)break;
+   n++;const name=O.modName(m.id);show(`Scanning modules ${n} of ${list.length}: ${name}…`);
+   let r=null,err='';
+   await job(async()=>{for(let t=0;t<2&&!(r&&r.ok);t++){
+    if(t){log(`  ${name}: trying once more`);try{await e.modules()}catch(x){}}
+    try{r=await e.moduleCodes(m)}catch(x){err=x.message}}});
    const row={name,status:'',codes:[]};scan.push(row);
-   try{
-    if(!r){row.status='timeout';log(`  ${name}: no reply (${err})`);continue}
-    if(!r.ok){row.status='absent';log(`  ${name}: no answer (may not be on this truck)`);continue}
-    row.status=r.codes.length?'codes':'clean';row.codes=r.codes;
-    mods.push({...m,name,codes:r.codes});
+   if(!r){row.status='timeout';log(`  ${name}: no reply (${err})`)}
+   else if(!r.ok){row.status='absent';log(`  ${name}: no answer (may not be on this truck)`)}
+   else{row.status=r.codes.length?'codes':'clean';row.codes=r.codes;mods.push({...m,name,codes:r.codes});
     log(`  ${name}: ${r.codes.length?r.codes.map(c=>c.d+(c.active?' active':' stored')+' (status 0x'+c.status.toString(16).padStart(2,'0')+')').join(', '):'no codes'}`);
     for(const c of r.codes)items.push({d:c.d,cls:c.active?'active':'stored',lab:c.active?'Active':'Stored',mod:name})}
-   catch(x){log(`  ${name}: ${x.message}`)}}
- });
+   if(bg)await O.sleep(5000); // let the gauges run between modules
+  }
+ }finally{st.scanning=false;st.scanMsg=''}
+ if(st.elm!==e)return;
  st.innMods=mods;
  st.codes={stored:items.filter(i=>/PCM/.test(i.mod)).map(i=>i.d),pending:[],perm:[],items,scan,at:Date.now()};st.ff=null;
  log(`Codes: ${items.length} found in ${mods.length} modules that answered`);
- if(!quiet)toast('Codes read');drawCodes();route();
+ if(!quiet)toast('Codes read');drawCodes();route();alertCard();
 }
 async function readCodes(quiet){
  if(!st.elm){toast('Connect first');return}
@@ -381,5 +389,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 14. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 15. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
