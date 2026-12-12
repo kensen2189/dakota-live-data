@@ -118,3 +118,4 @@ textarea{resize:vertical}
 .pick label.na{opacity:.45}
 .empty{color:var(--dim)}
 .saved .odo{margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center}.saved .odo input{width:130px;margin-left:6px}
+.num.wait{font-size:15px;color:var(--dim);font-weight:500}

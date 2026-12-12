@@ -165,9 +165,10 @@ $('markBtn').addEventListener('click',()=>{if(!st.rec){toast('Start recording to
 const pts=(a,w,h,mn,mx)=>{if(a.length<2)return'';const r=mx-mn||1;return a.map((v,i)=>`${(i/(a.length-1)*w).toFixed(1)},${(h-3-(v-mn)/r*(h-6)).toFixed(1)}`).join(' ')};
 const mm=k=>{const h=st.hist[k]||[];if(!h.length)return'';const d=K(k).dp;return `${Math.min(...h).toFixed(d)} – ${Math.max(...h).toFixed(d)}`};
 const isOn=k=>active().includes(k);
+function age(k){const t=st.ts[k];if(!t)return'';const s=Math.round((Date.now()-t)/1000);return s>=8?` · ${s}s ago`:''}
 function groups(){
  const keys=active();const g=[...new Set(O.PIDS.map(p=>p.group))];
- $('groups').innerHTML=keys.length?g.map(c=>{const l=O.PIDS.filter(p=>p.group===c&&keys.includes(p.key));return l.length?`<div class="grp"><h3>${c}</h3><div class="dense">${l.map(p=>`<div class="cell"><span class="lab">${p.label}</span><span class="num">${fmt(p.key,st.vals[p.key])}</span><span class="u">${p.unit}</span><div class="mm">${mm(p.key)}</div></div>`).join('')}</div></div>`:''}).join(''):'<p class="empty">No sensors picked. Choose some under Sensors.</p>';
+ $('groups').innerHTML=keys.length?g.map(c=>{const l=O.PIDS.filter(p=>p.group===c&&keys.includes(p.key));return l.length?`<div class="grp"><h3>${c}</h3><div class="dense">${l.map(p=>`<div class="cell"><span class="lab">${p.label}</span>${st.vals[p.key]==null&&st.elm?`<span class="num wait">waiting…</span><div class="mm">read in turn, every few seconds</div></div>`:`<span class="num">${fmt(p.key,st.vals[p.key])}</span><span class="u">${p.unit}</span><div class="mm">${mm(p.key)}${age(p.key)}</div></div>`}`).join('')}</div></div>`:''}).join(''):'<p class="empty">No sensors picked. Choose some under Sensors.</p>';
 }
 function ess(){$('ess').innerHTML=E.map(k=>{const p=K(k),h=st.hist[k]||[],on=isOn(k);return `<div class="cell${on?'':' off'}"><span class="lab">${p.label}</span><span class="num">${on?fmt(k,st.vals[k]):'–'}</span><span class="u">${p.unit}</span>${on?`<svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h),Math.max(...h))}"/></svg>`:'<div class="mm">Not picked in Sensors</div>'}</div>`}).join('')}
 function mult(){const box=$('mult');const w=Math.max(200,(box.clientWidth||600)-140);const C=['var(--red)','var(--ink)'];
@@ -397,5 +398,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 17. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 18. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
