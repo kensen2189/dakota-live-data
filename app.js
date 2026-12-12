@@ -27,11 +27,11 @@ function log(t){const d=new Date();logLines.push(d.toLocaleTimeString()+'  '+t);
 // ---------- connect ----------
 async function connect(T){
  if(st.busy)return;if(st.elm)await disconnect();
- st.busy=true;const tr=new T();setConn('Connecting…',false);
+ st.busy=true;const tr=new T();let linked=null;setConn('Connecting…',false);
  try{
   await tr.open(log,(($('uuid').value||'').trim()?[$('uuid').value.trim().toLowerCase()]:[]));
   tr.onClose=()=>{if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
-  const elm=new O.ELM(tr,log);const {sup,info}=await elm.init();
+  const elm=new O.ELM(tr,log);linked={tr,elm};const {sup,info}=await elm.init();elm.raw=$('rawChk').checked;
   st.tr=tr;st.elm=elm;st.sup=sup;st.demo=T===O.Demo;
   Object.assign(st.info,info);
   setConn((st.demo?'Demo truck':'Connected')+' · '+(info.protocol||'OBD2'),true);
@@ -40,10 +40,12 @@ async function connect(T){
   if(!st.demo)ls.set('dakInfo',st.info);
   await readCodes(true);
   toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
- }catch(e){log('Stopped: '+e.message);setConn('Not connected',false);toast(e.name==='NotFoundError'?'No device picked':'Could not connect. See the log.');try{await tr.close()}catch(x){}}
+ }catch(e){log('Stopped: '+e.message);toast(e.name==='NotFoundError'?'No device picked':'Could not connect. See the log.');
+  if(linked&&T!==O.Demo){st.tr=linked.tr;st.raw=linked.elm;setConn('Linked, but not answering',false);log('Still linked. You can try commands in the Test box below.')}
+  else{setConn('Not connected',false);try{await tr.close()}catch(x){}}}
  st.busy=false;route();
 }
-async function disconnect(){st.polling=false;const t=st.tr;st.elm=null;st.tr=null;if(t)await t.close();setConn('Not connected',false)}
+async function disconnect(){st.polling=false;const t=st.tr;st.elm=null;st.tr=null;st.raw=null;if(t)await t.close();setConn('Not connected',false)}
 function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on)}
 
 // ---------- live polling ----------
@@ -225,6 +227,10 @@ $('bleBtn').addEventListener('click',()=>connect(O.BLE));
 $('serBtn').addEventListener('click',()=>connect(O.Serial));
 $('demoBtn').addEventListener('click',()=>connect(O.Demo));
 $('discBtn').addEventListener('click',()=>{if(st.rec)recStop();disconnect();log('Disconnected by you')});
+$('sendBtn').addEventListener('click',async()=>{const e=st.elm||st.raw;if(!e){toast('Connect first');return}const c=$('cmd').value.trim();if(!c)return;
+ const was=e.raw;e.raw=true;e.eol=$('eol').value.replace('CR','\r').replace('LF','\n');if(st.tr&&st.tr.modes&&$('wmode').value!=='auto')st.tr.mode=$('wmode').value;
+ log('Test: '+c);try{const r=await e.send(c,4000);log('Answer: '+(r.join(' | ')||'(empty)'))}catch(x){log(x.message)}e.raw=was});
+$('rawChk').addEventListener('change',()=>{const e=st.elm||st.raw;if(e)e.raw=$('rawChk').checked});
 $('logCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(logLines.join('\n'));toast('Log copied')}catch(e){toast('Copy failed')}});
 if(!navigator.bluetooth)log('This browser has no Bluetooth LE. Use the Chrome app on Android or Chrome on a Mac.');
 if(!navigator.serial)$('serBtn').disabled=true;

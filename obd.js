@@ -42,6 +42,7 @@ const PIDS=[
 ].map(r=>({pid:r[0],key:r[1],label:r[2],unit:r[3],group:r[4],bytes:r[5],dec:r[6],dp:r[7],sim:r[8]}));
 const BY_KEY={},BY_PID={};PIDS.forEach(p=>{BY_KEY[p.key]=p;BY_PID[p.pid]=p});
 
+const show=x=>JSON.stringify(x),hexs=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join(' ');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const enc=new TextEncoder(),dec=new TextDecoder();
 
@@ -71,10 +72,13 @@ class BLE{
   if(!this.rx)throw new Error('Connected, but found no data channel. Copy this log and send it to Claude.');
   log('Using '+this.rx.uuid.slice(4,8)+' to listen and '+this.tx.uuid.slice(4,8)+' to talk');
   await this.rx.startNotifications();
-  this.rx.addEventListener('characteristicvaluechanged',e=>this.onData&&this.onData(dec.decode(e.target.value)));
+  this.rx.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;this.onData&&this.onData(dec.decode(v),new Uint8Array(v.buffer,v.byteOffset,v.byteLength))});
+  this.mode=this.tx.properties.write?'resp':'fast';log('Write mode: '+this.mode);
+  await sleep(300);
  }
  async write(s){const b=enc.encode(s);for(let i=0;i<b.length;i+=20){const ch=b.slice(i,i+20);
-  if(this.tx.properties.writeWithoutResponse&&this.tx.writeValueWithoutResponse)await this.tx.writeValueWithoutResponse(ch);else await this.tx.writeValue(ch)}}
+  if(this.mode==='fast'&&this.tx.writeValueWithoutResponse)await this.tx.writeValueWithoutResponse(ch);else if(this.tx.writeValueWithResponse)await this.tx.writeValueWithResponse(ch);else await this.tx.writeValue(ch)}}
+ modes(){const m=[];if(this.tx.properties.write)m.push('resp');if(this.tx.properties.writeWithoutResponse)m.push('fast');return m}
  async close(){try{this.dev&&this.dev.gatt.connected&&this.dev.gatt.disconnect()}catch(e){}}
 }
 // Classic Bluetooth serial (Web Serial). Chrome on a Mac or PC only, after pairing the dongle in system settings.
@@ -86,7 +90,7 @@ class Serial{
   this.port=await navigator.serial.requestPort({allowedBluetoothServiceClassIds:[SPP]});
   await this.port.open({baudRate:38400});log('Serial port open');
   this.w=this.port.writable.getWriter();this.reading=true;
-  (async()=>{this.r=this.port.readable.getReader();try{while(this.reading){const {value,done}=await this.r.read();if(done)break;this.onData&&this.onData(dec.decode(value))}}catch(e){log('Serial read stopped: '+e.message)}
+  (async()=>{this.r=this.port.readable.getReader();try{while(this.reading){const {value,done}=await this.r.read();if(done)break;this.onData&&this.onData(dec.decode(value),value)}}catch(e){log('Serial read stopped: '+e.message)}
    this.onClose&&this.onClose()})();
  }
  write(s){return this.w.write(enc.encode(s))}
@@ -116,19 +120,28 @@ function demoReply(c){
 
 // ---------- ELM327 command queue ----------
 class ELM{
- constructor(t,log){this.t=t;this.log=log;this.buf='';this.q=Promise.resolve();this.can=true;
-  t.onData=s=>{this.buf+=s;const i=this.buf.indexOf('>');if(i<0)return;const r=this.buf.slice(0,i);this.buf=this.buf.slice(i+1);if(this.res)this.res(r)}}
+ constructor(t,log){this.t=t;this.log=log;this.buf='';this.q=Promise.resolve();this.can=true;this.eol='\r';this.raw=true;this.got=0;
+  t.onData=(s,b)=>{this.got+=s.length;if(this.raw)log('  ← '+show(s)+(b?'   hex: '+hexs(b):''));this.buf+=s;const i=this.buf.indexOf('>');if(i<0)return;const r=this.buf.slice(0,i);this.buf=this.buf.slice(i+1);if(this.res)this.res(r)}}
  send(cmd,ms=3000){
   const p=this.q.then(()=>new Promise((ok,bad)=>{
-   const to=setTimeout(()=>{this.res=null;this.buf='';bad(new Error('No answer to '+cmd))},ms);
+   const to=setTimeout(()=>{this.res=null;if(this.buf)this.log('  Got this but no ">" prompt after it: '+show(this.buf));this.buf='';bad(new Error('No answer to '+cmd))},ms);
+   if(this.raw)this.log('  → '+show(cmd+this.eol));
    this.res=r=>{clearTimeout(to);this.res=null;ok(r.replace(/\0/g,'').split(/[\r\n]+/).map(l=>l.trim()).filter(l=>l&&l!==cmd&&!/^SEARCHING/i.test(l)))};
-   Promise.resolve(this.t.write(cmd+'\r')).catch(e=>{clearTimeout(to);this.res=null;bad(e)});
+   Promise.resolve(this.t.write(cmd+this.eol)).catch(e=>{clearTimeout(to);this.res=null;bad(e)});
   }));
   this.q=p.catch(()=>{});return p;
  }
  async init(){
   const L=this.log,info={};
-  try{await this.send('ATZ',6000)}catch(e){L('Reset got no answer, trying anyway')}
+  const tryc=async(c,ms=2500)=>{try{return await this.send(c,ms)}catch(e){return null}};
+  let r0=await tryc('ATZ',6000);
+  if(r0===null){
+   L('No normal answer. Trying other ways of talking to it…');
+   const t=this.t,modes=t.modes?t.modes():[null],combos=[];
+   for(const eol of ['\r','\r\n'])for(const m of modes)combos.push([m,eol]);
+   for(const [m,eol] of combos){if(m)t.mode=m;this.eol=eol;L('Trying write mode '+(m||'default')+' with line ending '+show(eol));r0=await tryc('ATI');if(r0!==null){L('That worked: '+r0.join(' '));break}}
+   if(r0===null){this.failed=true;throw new Error(this.got?'The dongle sent something back, but not in the standard ELM327 format. Copy this log and send it to Claude.':'The dongle accepted the Bluetooth link but never sent back a single byte. It may not speak the standard ELM327 language. Copy this log and send it to Claude.')}
+  }
   await sleep(300);
   for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP0']){try{const r=await this.send(c);L(c+' → '+r.join(' '))}catch(e){L(e.message)}}
   try{info.adapter=(await this.send('ATI')).join(' ');L('Adapter says: '+info.adapter)}catch(e){}

@@ -100,7 +100,12 @@
    <p>3. Tap Bluetooth, then pick the dongle from the list Chrome shows.</p>
    <div class="row"><button class="pri" id="bleBtn">Bluetooth</button><button id="serBtn" class="g-only">Classic Bluetooth (computer)</button><button id="demoBtn">Demo truck</button><button id="discBtn">Disconnect</button></div>
    <p class="sub" style="margin-top:12px">Use the Chrome app on Android, or Chrome on a Mac. Safari and the Claude app can't use Bluetooth.</p>
-   <details style="margin-top:10px"><summary>Advanced</summary><label class="sub" for="uuid">Extra Bluetooth service ID to try</label><input id="uuid" placeholder="e.g. 0000fff0-0000-1000-8000-00805f9b34fb"></details>
+   <details style="margin-top:10px"><summary>Advanced and testing</summary>
+    <label class="sub" for="uuid">Extra Bluetooth service ID to try</label><input id="uuid" placeholder="e.g. 0000fff0-0000-1000-8000-00805f9b34fb">
+    <label class="row sub" style="margin-top:10px"><input type="checkbox" id="rawChk" style="width:20px;min-height:20px"> Log every byte while live (slows things down)</label>
+    <h3 style="margin:12px 0 4px">Test box</h3><p class="sub" style="margin:0 0 6px">Send one command and see the raw answer in the log.</p>
+    <div class="row"><input id="cmd" value="ATI" aria-label="Command" style="flex:1;min-width:120px"><select id="eol" aria-label="Line ending"><option>CR</option><option>CRLF</option></select><select id="wmode" aria-label="Write mode"><option value="auto">auto</option><option value="resp">resp</option><option value="fast">fast</option></select><button id="sendBtn">Send</button></div>
+   </details>
   </div>
   <div class="card">
    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Connection log</h2><button id="logCopy">Copy log</button></div>
