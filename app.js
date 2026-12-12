@@ -77,7 +77,7 @@ function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off
 function shownKeys(){return st.phone?E.filter(k=>K(k)&&(!st.sup||st.sup.has(K(k).pid))):active()}
 async function pollInn(){
  const e=st.elm;let n=0,t0=performance.now(),lastRec=0;
- const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;st.vals[p.key]=v;st.ts[p.key]=Date.now();
+ const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;if(pid==='0E'&&!(st.vals.rpm>300))return;st.vals[p.key]=v;st.ts[p.key]=Date.now();
   if(typeof v==='number'){const h=st.hist[p.key]=st.hist[p.key]||[];h.push(v);if(h.length>160)h.shift()}n++};
  while(st.polling&&st.elm===e){
   if(st.pause){await e.streamStop();await st.pause;continue}
@@ -124,7 +124,9 @@ async function poll(){
  st.polling=false;
 }
 // Run a one-off job (codes, monitors) between live reads.
-async function job(fn){let done;st.pause=new Promise(r=>done=r);try{if(st.elm&&st.elm.streamStop)await st.elm.streamStop();return await fn()}finally{st.pause=null;done()}}
+// One-off jobs run one at a time, and live data pauses while each runs.
+let jobQ=Promise.resolve();
+function job(fn){const run=async()=>{let done;st.pause=new Promise(r=>done=r);try{if(st.elm&&st.elm.streamStop)await st.elm.streamStop();return await fn()}finally{st.pause=null;done()}};const p=jobQ.then(run,run);jobQ=p.catch(()=>{});return p}
 
 // ---------- recording ----------
 let wake=null;
@@ -140,6 +142,50 @@ async function recStop(){
  if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await db.put(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
  drawRec();
 }
+// ---------- battery check ----------
+let batt=null;
+async function battCheck(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(batt){batt.cancel=true;return}
+ if(st.vals.rpm>300){toast('Engine is running. Turn it off, key back to On, then try again.');return}
+ batt={cancel:false};const B=batt,box=$('batt'),txt=$('battTxt'),btn=$('battBtn');box.classList.add('on');btn.textContent='Cancel';
+ const say=t=>{txt.innerHTML=t};let res=null;
+ try{await job(async()=>{
+  const read=[];let last=null;
+  const take=v=>{last=v;read.push([Date.now(),v])};
+  let stop=async()=>{};
+  if(e.streamStart){await e.streamStart(['42'],(pid,b)=>{if(pid==='42')take((b[0]*256+b[1])/1000)});stop=()=>e.streamStop()}
+  else{let on=true;(async()=>{while(on&&!B.cancel){try{const v=O.mode01(await e.send('0142',2000),K('volt'));if(v!=null)take(v)}catch(x){}}})();stop=async()=>{on=false}}
+  // 1) resting voltage, 8 seconds
+  const t0=Date.now();while(Date.now()-t0<8000&&!B.cancel){say(`Key On, engine OFF. Measuring the battery at rest… ${Math.ceil((8000-(Date.now()-t0))/1000)}s <b>${last?last.toFixed(2)+' V':''}</b>`);await O.sleep(250)}
+  const restV=read.filter(r=>r[0]>=t0);const rest=restV.length?restV.map(r=>r[1]).reduce((x,y)=>x+y,0)/restV.length:null;
+  if(B.cancel){await stop();return}
+  // 2) crank
+  const t1=Date.now();let min=99,started=0;
+  while(!B.cancel&&Date.now()-t1<60000){
+   const v=last;if(v!=null&&Date.now()-t1>300)min=Math.min(min,...read.filter(r=>r[0]>=t1).map(r=>r[1]));
+   if(v!=null&&v>13.2){if(!started)started=Date.now();if(Date.now()-started>3000)break}else started=0;
+   say(`<b style="color:var(--red)">Start the engine now.</b> Lowest so far: ${min<99?min.toFixed(2)+' V':'–'} · now ${v?v.toFixed(2)+' V':'–'}`);await O.sleep(150)}
+  // 3) charging, 5 s
+  const t2=Date.now();while(!B.cancel&&Date.now()-t2<5000){say('Engine running. Checking charging… '+(last?last.toFixed(2)+' V':''));await O.sleep(250)}
+  const chg=read.filter(r=>r[0]>=t2).map(r=>r[1]);
+  await stop();
+  if(!B.cancel)res={at:Date.now(),rest,crank:min<99?min:null,charge:chg.length?chg.reduce((x,y)=>x+y,0)/chg.length:null,samples:read.length};
+ })}catch(x){log('Battery check: '+x.message)}
+ batt=null;box.classList.remove('on');btn.textContent='Start battery check';
+ if(!res){say('Battery check cancelled.');return}
+ const h=ls.get('dakBatt',[]);h.push(res);ls.set('dakBatt',h.slice(-20));st.batt=res;
+ log(`Battery check: rest ${res.rest?.toFixed(2)} V, cranking low ${res.crank?.toFixed(2)} V, charging ${res.charge?.toFixed(2)} V (${res.samples} readings)`);
+ drawBatt();toast('Battery check saved');
+}
+function battWords(r){const o=[];
+ if(r.rest!=null)o.push(r.rest>=12.6?'Rest: full charge':r.rest>=12.4?'Rest: about 75% charged':r.rest>=12.2?'Rest: about half charged':'Rest: low, battery is weak or drained');
+ if(r.crank!=null)o.push(r.crank>=10?'Cranking: strong':r.crank>=9.6?'Cranking: OK':'Cranking: weak, battery may be failing');
+ if(r.charge!=null)o.push(r.charge>=13.8&&r.charge<=14.8?'Charging: normal':'Charging: outside 13.8–14.8 V');
+ return o.join(' · ')}
+function drawBatt(){const r=st.batt||ls.get('dakBatt',[]).slice(-1)[0];if(!r)return;
+ $('battTxt').innerHTML=`Last check ${loc(r.at)}<div class="res"><div>At rest<br><b>${r.rest!=null?r.rest.toFixed(2):'–'} V</b></div><div>Cranking low<br><b>${r.crank!=null?r.crank.toFixed(2):'–'} V</b></div><div>Charging<br><b>${r.charge!=null?r.charge.toFixed(2):'–'} V</b></div></div><div class="sub" style="margin-top:6px">${battWords(r)}. Do it again on a cold morning or after the truck sits a few days.</div>`}
+$('battBtn').addEventListener('click',battCheck);setTimeout(drawBatt,0);
 function recKeys(){return O.PIDS.filter(p=>!st.sup||st.sup.has(p.pid)).map(p=>p.key)}
 function showSaved(r){const s=$('saved');s.hidden=false;
  const n=ls.get('dakRecCount',0)+1;ls.set('dakRecCount',n);const askOdo=n%3===1;
@@ -301,6 +347,7 @@ function summary(l){
  const c=(l&&l.codes)||st.codes,m=(l&&l.mon)||st.mon;
  lines.push('');if(c&&c.items)lines.push('All-module scan: '+(c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()+' ('+i.mod+')').join(', '):'no codes in any module'));lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
  if(m)lines.push('Check engine light: '+(m.mil?'ON':'off')+' · Monitors not ready: '+(m.list.filter(x=>x.status==='Not ready').map(x=>x.name).join(', ')||'none'));
+ const bt=ls.get('dakBatt',[]).slice(-3);if(bt.length)lines.push('Battery checks: '+bt.map(r=>`${loc(r.at)} rest ${r.rest?.toFixed(2)} V, cranking low ${r.crank?.toFixed(2)} V, charging ${r.charge?.toFixed(2)} V`).join('; '));
  const notes=ls.get('dakNotes','');if(notes)lines.push('','My notes: '+notes);
  lines.push('','Question: anything here look off for this engine?');
  return lines.join('\n');
@@ -398,5 +445,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 18. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 19. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }

@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 <header>
@@ -29,6 +29,7 @@
   <div class="side row"><button id="markBtn">Mark this moment</button><button class="pri" data-go="ask">Ask Claude</button></div>
  </div>
  <div class="card saved" id="saved" hidden></div>
+ <div class="card batt" id="batt"><div><b>Battery check</b> <span class="sub" id="battTxt">Measures the battery at rest, the voltage dip while cranking, and charging. Do it before you start the engine.</span></div><button id="battBtn">Start battery check</button></div>
  <div class="card alert" id="alert"></div>
  <div class="p-only">
   <div class="ess" id="ess"></div>
@@ -120,6 +121,6 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=18"></script>
-<script src="app.js?v=18"></script>
+<script src="obd.js?v=19"></script>
+<script src="app.js?v=19"></script>
 </body></html>
