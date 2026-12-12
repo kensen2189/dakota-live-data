@@ -59,7 +59,7 @@ class BLE{
   if(!navigator.bluetooth)throw new Error('This browser has no Bluetooth. Use the Chrome app on Android or Chrome on a Mac or PC.');
   this.log=log;this.dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[...BLE_SERVICES,...extra]});
   log('Picked: '+(this.dev.name||'unnamed device'));
-  this.dev.addEventListener('gattserverdisconnected',()=>{log('Bluetooth link dropped');this.onClose&&this.onClose()});
+  this.dev.addEventListener('gattserverdisconnected',()=>{if(this.relinking)return;log('Bluetooth link dropped');this.onClose&&this.onClose()});
   const g=await this.dev.gatt.connect();log('Bluetooth link open');
   let svcs=[];try{svcs=await g.getPrimaryServices()}catch(e){log('No readable services: '+e.message)}
   for(const s of svcs){
@@ -73,13 +73,15 @@ class BLE{
   log('Using '+this.rx.uuid.slice(4,8)+' to listen and '+this.tx.uuid.slice(4,8)+' to talk');
   await this.rx.startNotifications();
   this.rx.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;this.onData&&this.onData(dec.decode(v),new Uint8Array(v.buffer,v.byteOffset,v.byteLength))});
-  this.mode=this.tx.properties.writeWithoutResponse?'fast':'resp';log('Write mode: '+this.mode);
+  this.mode=this.tx.properties.write?'resp':'fast';log('Write mode: '+this.mode);
   await sleep(300);
  }
  async write(s){const b=enc.encode(s);for(let i=0;i<b.length;i+=20){const ch=b.slice(i,i+20);
   const w=this.mode==='fast'&&this.tx.writeValueWithoutResponse?this.tx.writeValueWithoutResponse(ch):this.tx.writeValueWithResponse?this.tx.writeValueWithResponse(ch):this.tx.writeValue(ch);
   const r=await Promise.race([w.then(()=>'ok'),sleep(2000).then(()=>'slow')]);
   if(r==='slow'){this.log&&this.log('  The Bluetooth write did not finish (mode '+this.mode+')');if(this.mode==='resp'&&this.tx.properties.writeWithoutResponse){this.mode='fast';this.log&&this.log('  Switching to write mode fast')}}}}
+ async reconnect(){this.relinking=true;try{try{this.dev.gatt.disconnect()}catch(e){}await sleep(200);const g=await this.dev.gatt.connect();const sv=await g.getPrimaryService(this.rx.service.uuid);const rx=await sv.getCharacteristic(this.rx.uuid),tx=await sv.getCharacteristic(this.tx.uuid);this.rx=rx;this.tx=tx;await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;this.onData&&this.onData(dec.decode(v),new Uint8Array(v.buffer,v.byteOffset,v.byteLength))})}finally{this.relinking=false}}
+ async rearm(){try{await this.rx.stopNotifications()}catch(e){}await sleep(60);await this.rx.startNotifications()}
  modes(){const m=[];if(this.tx.properties.write)m.push('resp');if(this.tx.properties.writeWithoutResponse)m.push('fast');return m}
  async close(){try{this.dev&&this.dev.gatt.connected&&this.dev.gatt.disconnect()}catch(e){}}
 }
@@ -129,7 +131,7 @@ class ELM{
    const to=setTimeout(()=>{this.res=null;if(this.buf)this.log('  Got this but no ">" prompt after it: '+show(this.buf));this.buf='';bad(new Error('No answer to '+cmd))},ms);
    if(this.raw)this.log('  → '+show(cmd+this.eol));
    this.res=r=>{clearTimeout(to);this.res=null;ok(r.replace(/\0/g,'').split(/[\r\n]+/).map(l=>l.trim()).filter(l=>l&&l!==cmd&&!/^SEARCHING/i.test(l)))};
-   Promise.resolve(this.t.write(cmd+this.eol)).catch(e=>{this.log('  Write failed: '+e.message)});
+   (async()=>{if(this.relink&&this.t.reconnect)await this.t.reconnect();if(this.gap)await sleep(this.gap);if(this.rearm&&this.t.rearm)await this.t.rearm();return this.t.write(cmd+this.eol)})().catch(e=>{this.log('  Write failed: '+e.message)});
   }));
   this.q=p.catch(()=>{});return p;
  }
@@ -146,9 +148,17 @@ class ELM{
    if(r0===null){this.failed=true;throw new Error(this.got?'The dongle sent something back, but not in the standard ELM327 format. Copy this log and send it to Claude.':'The dongle accepted the Bluetooth link but never sent back a single byte. It may not speak the standard ELM327 language. Copy this log and send it to Claude.')}
   }
   await sleep(300);this.buf='';
+  // Second command is the real test: this dongle has answered once and then gone quiet.
+  let r1=await tryc('ATE0');
+  if(r1===null&&this.t.rearm){L('Trying: re-arm listening before each command');this.rearm=true;r1=await tryc('ATE0');if(r1!==null)L('Re-arming fixed it');else this.rearm=false}
+  if(r1===null){L('Trying: 1.5 second pause before each command');this.gap=1500;r1=await tryc('ATE0',4000);if(r1!==null)L('The pause fixed it');else this.gap=0}
+  if(r1===null&&this.t.modes&&this.t.modes().length>1){const m=this.t.mode;this.t.mode=m==='resp'?'fast':'resp';L('Trying: write mode '+this.t.mode);r1=await tryc('ATE0');if(r1!==null)L('Write mode '+this.t.mode+' fixed it');else this.t.mode=m}
+  if(r1===null&&this.t.reconnect){L('Trying: fresh Bluetooth link for each command');this.relink=true;r1=await tryc('ATE0',6000);if(r1!==null)L('A fresh link got an answer. Using a fresh link per command (slow, but it works)');else this.relink=false}
+  if(r1===null){this.failed=true;throw new Error('The dongle answers one command and then goes silent, even after every workaround. Copy this log and send it to Claude.')}
+  L('ATE0 → '+r1.join(' '));
   // Setup commands. If one gets no answer, nudge the adapter with a blank line and try again.
   let misses=0;
-  for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP0']){
+  for(const c of ['ATL0','ATS0','ATH0','ATAT1','ATSP0']){
    let r=await tryc(c);
    if(r===null){L(c+': no answer, nudging and retrying');try{await this.t.write(this.eol)}catch(e){}await sleep(800);this.buf='';r=await tryc(c)}
    if(r===null){misses++;L(c+': still no answer');if(misses>=2&&c==='ATL0'){L('The adapter went quiet after the reset. Reconnect the Bluetooth link and skip the reset next time.');throw new Error('Adapter stopped answering after reset. Tap Disconnect, unplug the dongle for 10 seconds, plug it back in, and connect again.')}}
