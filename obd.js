@@ -151,7 +151,7 @@ class ELM{
    L('Trying '+name);
    try{await t.reconnect()}catch(e){L('  Reconnect failed: '+e.message);await sleep(2000);try{await t.reconnect()}catch(x){L('  Still cannot reconnect. Unplug the dongle for 10 seconds, plug it back in, and run Brute force again.');throw x}}
    this.apply(s);this.buf='';
-   let ok=0;for(let k=0;k<3;k++){try{const r=await this.send('ATI',s.relink?7000:2500+s.gap);if(r.join('').includes('ELM'))ok++;else if(r.length)ok++}catch(e){}if(ok<k+1&&k>=1)break}
+   let ok=0;for(let k=0;k<3;k++){try{const r=await this.send('ATI',s.relink?9000:6000+s.gap);if(r.join('').includes('ELM'))ok++;else if(r.length)ok++}catch(e){}if(ok<k+1&&k>=1)break}
    L('  → '+ok+' of 3 answered');
    if(ok===3){L('FOUND A WORKING WAY: '+name);try{localStorage.setItem('dakStrat',JSON.stringify(s))}catch(e){}return s}
   }

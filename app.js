@@ -27,7 +27,7 @@ function log(t){const d=new Date();logLines.push(d.toLocaleTimeString()+'  '+t);
 // ---------- connect ----------
 async function connect(T,opt={}){
  if(st.busy)return;if(st.elm)await disconnect();
- st.busy=true;const tr=new T();let linked=null;setConn('Connecting…',false);
+ st.busy=true;try{st.wl=await navigator.wakeLock.request('screen')}catch(e){}const tr=new T();let linked=null;setConn('Connecting…',false);
  try{
   await tr.open(log,(($('uuid').value||'').trim()?[$('uuid').value.trim().toLowerCase()]:[]));
   tr.onClose=()=>{if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
@@ -266,5 +266,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 7. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 8. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
