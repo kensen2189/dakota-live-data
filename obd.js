@@ -209,7 +209,7 @@ class ELM{
 // Learned from Bluetooth captures of RepairSolutions2, Dec 2026.
 // Request frame: AD <cmd> <len> <data...> <sum8>.  Reply frame: DA|DD <cmd+1> <len lo> <len hi> <data...> <sum8>.
 // DA = data reply, DD = status reply (C1 00 = OK, C2 xx = refused). DD C3 frames are "still working" keep-alives.
-const MODS={'1':'Engine computer (PCM)','3':'ABS brakes','4':'Airbags (ORC)','17':'Wireless control / tire pressure (WCM)','9':'Instrument cluster (CCN)','339':'Front control module (FCM)','8':'Audio amplifier (AMP)','49':'Overhead module (EOM)','11':'Hands-free module (HFM)','178':'Radio','306':'Central gateway'};
+const MODS={'1':'Engine computer (PCM)','3':'ABS brakes','4':'Airbags (ORC)','17':'Wireless control / tire pressure (WCM)','9':'Instrument cluster (CCN)','339':'Front control module (FCM)','8':'Audio amplifier? (AMP)','49':'Overhead module? (EOM)','11':'Hands-free module? (HFM)','178':'Radio?','306':'Central gateway?'};
 const modName=(id)=>MODS[String(id)]||('Module 0x'+id.toString(16).toUpperCase());
 class INN{
  constructor(t,log){this.t=t;this.log=log;this.kind='innova';this.raw=false;this.can=true;this.rx=[];this.need=0;this.w=null;this.q=Promise.resolve();this.onStream=null;this.vin='';this.fw='';
@@ -231,15 +231,16 @@ class INN{
   const type=f[0],cmd=f[1],d=f.slice(4,f.length-1);
   if(this.raw)this.log('  ← '+(type===0xda?'DA':'DD')+' '+hx(cmd)+' ['+d.length+'] '+d.slice(0,24).map(hx).join(' ')+(d.length>24?' …':''));
   if(type===0xdd&&cmd===0xc3)return; // keep-alive while the dongle works
-  if(this.w&&this.w.want===cmd){const w=this.w;this.w=null;clearTimeout(w.to);w.ok({type,d});return}
+  if(this.w&&this.w.want===cmd&&(!this.w.match||this.w.match({type,d}))){const w=this.w;this.w=null;clearTimeout(w.to);w.ok({type,d});return}
   if(cmd===0x46&&type===0xda&&this.onStream){this.onStream(d);return}
+  if(this.w&&this.w.want===cmd)this.log('  Ignored a late reply that belongs to an earlier request');
  }
  // Send one command and wait for the reply to it (reply cmd = cmd+1).
- cmd(c,data=[],ms=4000,want){
+ cmd(c,data=[],ms=4000,want,match){
   const p=this.q.then(()=>new Promise((ok,bad)=>{
    const f=[0xad,c,data.length&255,...data];let s=0;for(const x of f)s+=x;f.push(s&255);
    const to=setTimeout(()=>{this.w=null;bad(new Error('No Innova answer to '+hx(c)))},ms);
-   this.w={want:want===undefined?(c+1)&255:want,ok,to};
+   this.w={want:want===undefined?(c+1)&255:want,ok,to,match};
    if(this.raw)this.log('  → AD '+f.slice(1).map(hx).join(' '));
    this.t.writeBytes(f).catch(e=>{clearTimeout(to);this.w=null;bad(e)});
   }));
@@ -293,22 +294,22 @@ class INN{
  // Module scan, the same requests RepairSolutions2 makes for an all-systems scan.
  async fn(sub,args,ms){const body=[0x04,0,0,0,sub===0x64?0x64:0x65,0,0,0,...args];return this.cmd(0x80,body,ms)}
  async modules(){
-  await this.cmd(0x80,[0x04,0,0,0,0x64,0,0,0,0,0x01,0,0,0,0,0,0],15000);
-  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x03,0x00],15000);
+  await this.cmd(0x80,[0x04,0,0,0,0x64,0,0,0,0,0x01,0,0,0,0,0,0],15000,undefined,r=>r.d[0]===0xaa);
+  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x03,0x00],15000,undefined,r=>r.d[0]===0x20&&r.d[4]===0xaa);
   const d=r.d,out=[];if(d[4]!==0xaa)throw new Error('Module list refused');
   let i=6;const nsys=d[5];
   for(let s=0;s<nsys&&i<d.length;s++){const sys=d[i]|d[i+1]<<8,n=d[i+2];i+=3;for(let k=0;k<n;k++){out.push({sys,id:d[i]|d[i+1]<<8});i+=2}}
   return out;
  }
  async moduleCodes(m){
-  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x05,m.sys&255,m.sys>>8,m.id&255,m.id>>8],25000);
+  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x05,m.sys&255,m.sys>>8,m.id&255,m.id>>8],25000,undefined,r=>r.d[0]===0x02||(r.d[0]===0x00&&r.d[4]===0xaa&&(r.d[5]|r.d[6]<<8)===m.id));
   const d=r.d;if(d[0]===0x02||d[4]!==0xaa)return {ok:false,codes:[]};
   const n=d[17],sz=(d[18]||2)+1,codes=[];
   for(let k=0;k<n;k++){const o=19+k*sz,a=d[o],b=d[o+1],st=d[o+sz-1];if(a===undefined)break;const code='PCBU'[a>>6]+((a>>4)&3)+hex(a&15,0).slice(-1)+hex(b,1);codes.push({d:code,active:!!(st&0x40),status:st})}
   return {ok:true,codes};
  }
  async moduleErase(m){
-  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x06,m.sys&255,m.sys>>8,m.id&255,m.id>>8],25000);
+  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x06,m.sys&255,m.sys>>8,m.id&255,m.id>>8],25000,undefined,r=>r.d[0]!==0x00&&r.d[0]!==0x20&&r.d[0]!==0xaa);
   return r.d[4]===0xaa;
  }
 }

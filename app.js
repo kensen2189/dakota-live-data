@@ -174,20 +174,24 @@ setInterval(liveDraw,600);
 
 // ---------- codes ----------
 async function readCodesInn(quiet){
- const e=st.elm;const items=[],mods=[];let n=0;
+ const e=st.elm;const items=[],mods=[],scan=[];let n=0;
  await job(async()=>{
   log('Scanning every module the dongle knows (takes 1 to 2 minutes)…');
   let list;try{list=await e.modules()}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
   for(const m of list){n++;const name=O.modName(m.id);$('codeWhen').textContent=`Scanning ${n} of ${list.length}: ${name}…`;
-   try{const r=await e.moduleCodes(m);
-    if(!r.ok){log(`  ${name}: no answer (may not be on this truck)`);continue}
+   let r=null,err='';for(let t=0;t<2&&!(r&&r.ok);t++){if(t)log(`  ${name}: trying once more`);try{r=await e.moduleCodes(m)}catch(x){err=x.message}}
+   const row={name,status:'',codes:[]};scan.push(row);
+   try{
+    if(!r){row.status='timeout';log(`  ${name}: no reply (${err})`);continue}
+    if(!r.ok){row.status='absent';log(`  ${name}: no answer (may not be on this truck)`);continue}
+    row.status=r.codes.length?'codes':'clean';row.codes=r.codes;
     mods.push({...m,name,codes:r.codes});
     log(`  ${name}: ${r.codes.length?r.codes.map(c=>c.d+(c.active?' active':' stored')).join(', '):'no codes'}`);
     for(const c of r.codes)items.push({d:c.d,cls:c.active?'active':'stored',lab:c.active?'Active':'Stored',mod:name})}
    catch(x){log(`  ${name}: ${x.message}`)}}
  });
  st.innMods=mods;
- st.codes={stored:items.filter(i=>/PCM/.test(i.mod)).map(i=>i.d),pending:[],perm:[],items,at:Date.now()};st.ff=null;
+ st.codes={stored:items.filter(i=>/PCM/.test(i.mod)).map(i=>i.d),pending:[],perm:[],items,scan,at:Date.now()};st.ff=null;
  log(`Codes: ${items.length} found in ${mods.length} modules that answered`);
  if(!quiet)toast('Codes read');drawCodes();route();
 }
@@ -213,6 +217,7 @@ function drawCodes(){
  $('codeWhen').textContent='Read at '+new Date(c.at).toLocaleTimeString()+(st.demo?' from the demo truck':'');
  const all=c.items?c.items.map(i=>[i.d,i.cls,i.lab,i.mod]):[...c.stored.map(d=>[d,'active','Stored']),...c.pending.map(d=>[d,'pending','Pending']),...c.perm.map(d=>[d,'stored','Permanent'])];
  $('codeList').innerHTML=all.length?all.map(([d,cls,lab,mod])=>{const t=O.DTC_TXT[d];return `<details class="code"><summary><span class="cid">${esc(d)}</span><span><b>${t?esc(t):esc(O.DTC_AREA(d))+' code'}</b><div class="sub">${esc(mod||O.DTC_AREA(d))}</div></span><span class="tag ${cls}">${lab}</span></summary><div class="cbody"><div><h4>What the status means</h4><p>${lab==='Active'?'The fault is happening right now.':mod&&lab==='Stored'?'Seen before, not happening right now.':lab==='Stored'?'Confirmed fault. Usually turns on the check engine light.':lab==='Pending'?'Seen once. It becomes Stored if it happens again on another drive.':'Can only be erased by the truck itself after it passes the self-test.'}</p></div><div><h4>Next step</h4><p>${t?'':'No built-in note for this exact code yet. '}Ask Claude for likely causes and what to check on a 4.7L.</p><button data-ask="${esc(d)}|${lab}" style="margin-top:8px">Copy question for Claude</button></div></div></details>`}).join(''):`<div class="card"><b class="ok">No codes.</b> <span class="sub">${c.items?'No module reported a code.':'Stored, pending and permanent all empty.'}</span></div>`;
+ $('codeList').insertAdjacentHTML('beforeend',c.scan?`<div class="card"><b>Modules scanned</b><dl style="margin-top:8px">${c.scan.map(s=>`<dt>${esc(s.name)}</dt><dd class="${s.status==='codes'?'warn':s.status==='timeout'?'bad':''}">${s.status==='codes'?s.codes.length+' code'+(s.codes.length>1?'s':''):s.status==='clean'?'No codes':s.status==='absent'?'Not on this truck':'No reply. Scan again'}</dd>`).join('')}</dl></div>`:'');
  $('ff').innerHTML=st.ff&&Object.keys(st.ff).length?`<dl>${Object.entries(st.ff).map(([k,v])=>`<dt>${K(k).label}</dt><dd>${esc(fmt(k,v))} ${K(k).unit}</dd>`).join('')}</dl>`:(c.stored.length?'The truck sent no freeze frame.':'None, because there are no stored engine codes.');
 }
 function drawMon(){
@@ -359,5 +364,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 11. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 12. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
