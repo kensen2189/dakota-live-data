@@ -14,7 +14,7 @@ const DEFAULT=['rpm','spd','load','adv','ect','iat','map','tps','stft1','stft2',
 const E=['rpm','spd','volt','stft1','stft2','ect'];
 const LANES=[['RPM',['rpm']],['Short trims',['stft1','stft2']],['O2 upstream',['o2b1','o2b2']],['Voltage',['volt']]];
 const PRESETS={'Everything':O.PIDS.map(p=>p.key),'Cold start':['ect','iat','volt','rpm','fss','stft1','stft2','o2b1'],'Fuel trims':['rpm','load','map','stft1','stft2','ltft1','ltft2','o2b1','o2b2','fss'],'Catalyst & O2':['o2b1','o2b2','o2b1s2','o2b2s2','cat1','cat2','rpm','load'],'Battery & charging':['volt','rpm','ect','load'],'Highway drive':['spd','rpm','load','map','tps','ect','stft1','stft2','ltft1','ltft2','adv','volt']};
-const st={elm:null,tr:null,sup:null,on:new Set(ls.get('dakOn',DEFAULT)),vals:{},hist:{},rate:0,rec:null,codes:null,mon:null,info:ls.get('dakInfo',{}),phone:false,cur:'dash',busy:false};
+const st={elm:null,tr:null,sup:null,on:new Set(ls.get('dakOn',DEFAULT)),vals:{},ts:{},hist:{},rate:0,rec:null,codes:null,mon:null,info:ls.get('dakInfo',{}),phone:false,cur:'dash',busy:false};
 const saveOn=()=>ls.set('dakOn',[...st.on]);
 const K=k=>O.BY_KEY[k];
 const fmt=(k,v)=>v==null?'–':typeof v==='string'?v:v.toFixed(K(k).dp);
@@ -74,21 +74,23 @@ async function disconnect(){st.polling=false;if(st.cur_elm)st.cur_elm.stopped=tr
 function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on)}
 
 // ---------- live polling ----------
+function shownKeys(){return st.phone?E.filter(k=>K(k)&&(!st.sup||st.sup.has(K(k).pid))):active()}
 async function pollInn(){
  const e=st.elm;let n=0,t0=performance.now(),lastRec=0;
- const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;st.vals[p.key]=v;
+ const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;st.vals[p.key]=v;st.ts[p.key]=Date.now();
   if(typeof v==='number'){const h=st.hist[p.key]=st.hist[p.key]||[];h.push(v);if(h.length>160)h.shift()}n++};
  while(st.polling&&st.elm===e){
   if(st.pause){await e.streamStop();await st.pause;continue}
-  const pids=active().map(k=>K(k).pid);
-  const bg=st.rec?st.rec.keys.map(k=>K(k).pid).filter(x=>!pids.includes(x)):[];
-  if(!pids.length&&!bg.length){await e.streamStop();await O.sleep(400);continue}
-  // Plan the stream lists (the dongle takes 8 sensors per list).
+  // What is on screen gets priority. RPM and speed go in every list; the rest rotate through the free slots.
+  const shown=shownKeys().map(k=>K(k).pid),pids=shown;
+  const bg=st.rec?st.rec.keys.map(k=>K(k).pid).filter(x=>!shown.includes(x)):[];
+  if(!shown.length&&!bg.length){await e.streamStop();await O.sleep(400);continue}
+  const fast=shown.filter(x=>x==='0C'||x==='0D'),rest=shown.filter(x=>!fast.includes(x));
   const groups=[];
-  if(!bg.length){for(let i=0;i<pids.length;i+=8)groups.push(pids.slice(i,i+8))}
-  else if(pids.length<=6){const room=8-pids.length;for(let i=0;i<bg.length;i+=room)groups.push([...pids,...bg.slice(i,i+room)])}
-  else{for(let i=0;i<pids.length;i+=8)groups.push(pids.slice(i,i+8));for(let i=0;i<bg.length;i+=8)groups.push(bg.slice(i,i+8))}
-  const sig=pids.join()+'|'+(st.rec?st.rec.id:'');const same=()=>active().map(k=>K(k).pid).join()+'|'+(st.rec?st.rec.id:'')===sig;
+  if(shown.length+bg.length<=8)groups.push([...shown,...bg]);
+  else if(fast.length+rest.length<=6&&bg.length){const room=8-shown.length;for(let i=0;i<bg.length;i+=room)groups.push([...shown,...bg.slice(i,i+room)])}
+  else{const pool=[...rest,...bg],room=8-fast.length;for(let i=0;i<pool.length;i+=room)groups.push([...fast,...pool.slice(i,i+room)])}
+  const sig=pids.join()+'|'+(st.rec?st.rec.id:'');const same=()=>shownKeys().map(k=>K(k).pid).join()+'|'+(st.rec?st.rec.id:'')===sig;
   for(const g of groups){
    if(!st.polling||st.elm!==e||st.pause||!same())break;
    try{await e.streamStart(g,cb)}catch(x){log('Live data: '+x.message);await O.sleep(1500);continue}
@@ -113,7 +115,7 @@ async function poll(){
    if(!st.polling||!st.elm)break;
    if(st.pause){await st.pause}
    try{const v=O.mode01(await st.elm.send('01'+K(k).pid,2500),K(k));fails=0;
-    if(v!==null){st.vals[k]=v;if(typeof v==='number'){const h=st.hist[k]=st.hist[k]||[];h.push(v);if(h.length>160)h.shift()}n++}}
+    if(v!==null){st.vals[k]=v;st.ts[k]=Date.now();if(typeof v==='number'){const h=st.hist[k]=st.hist[k]||[];h.push(v);if(h.length>160)h.shift()}n++}}
    catch(e){log(e.message);if(++fails>=6){log('Too many missed answers, stopping live reads. Reconnect to try again.');st.polling=false;break}}
    const now=performance.now();if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
   }
@@ -146,7 +148,7 @@ function showSaved(r){const s=$('saved');s.hidden=false;
  st.lastLog=r;s.scrollIntoView({behavior:'smooth',block:'center'})}
 $('saved').addEventListener('click',async e=>{const b=e.target.closest('[data-sv]');if(!b)return;const l=st.lastLog;if(!l){toast('Open Logs to find it');return}
  if(b.dataset.sv==='share')share(l);else{download(fname(l),csv(l));toast('Saved to Downloads')}});
-function recRow(){const r=st.rec;r.rows.push([Date.now(),...r.keys.map(k=>st.vals[k]??null)])}
+function recRow(){const r=st.rec,now=Date.now(),prev=r.last||r.start-1000;r.rows.push([now,...r.keys.map(k=>(st.ts[k]||0)>prev?(st.vals[k]??null):null)]);r.last=now}
 function defaultName(){const h=new Date().getHours();return (h<11?'Morning':h<17?'Afternoon':'Evening')+' drive'}
 function drawRec(){
  const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');$('recLbl').textContent=st.rec?'Stop recording':'Start recording';
@@ -201,7 +203,7 @@ async function readCodesInn(quiet){
     if(!r.ok){row.status='absent';log(`  ${name}: no answer (may not be on this truck)`);continue}
     row.status=r.codes.length?'codes':'clean';row.codes=r.codes;
     mods.push({...m,name,codes:r.codes});
-    log(`  ${name}: ${r.codes.length?r.codes.map(c=>c.d+(c.active?' active':' stored')).join(', '):'no codes'}`);
+    log(`  ${name}: ${r.codes.length?r.codes.map(c=>c.d+(c.active?' active':' stored')+' (status 0x'+c.status.toString(16).padStart(2,'0')+')').join(', '):'no codes'}`);
     for(const c of r.codes)items.push({d:c.d,cls:c.active?'active':'stored',lab:c.active?'Active':'Stored',mod:name})}
    catch(x){log(`  ${name}: ${x.message}`)}}
  });
@@ -379,5 +381,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 13. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 14. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
