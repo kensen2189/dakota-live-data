@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111317">
+<title>Dakota live data</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+ <div class="top">
+  <h1>Dakota <span>live data</span></h1>
+  <div class="conn"><i class="dot off" id="dot"></i><span id="connTxt">Not connected</span></div>
+  <div class="views" role="group" aria-label="Layout"><button id="vG" aria-pressed="true">Garage</button><button id="vP" aria-pressed="false">Phone</button></div>
+ </div>
+</header>
+<div class="wrap">
+<nav id="nav"></nav>
+<main>
+
+<section id="dash">
+ <div class="card rec">
+  <button class="recbtn idle" id="recBtn" aria-label="Start recording"><i></i></button>
+  <div><div class="big" id="clock">00:00</div><div class="sub" id="recTxt">Tap the red button to record</div></div>
+  <div class="side row"><button id="markBtn">Mark moment</button><button class="pri" data-go="ask">Ask Claude</button></div>
+ </div>
+ <div class="card alert" id="alert"></div>
+ <div class="p-only">
+  <div class="ess" id="ess"></div>
+  <p class="sub" style="margin-top:10px">Switch to Garage to see every sensor.</p>
+ </div>
+ <div class="g-only">
+  <div class="top2">
+   <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Trends</h2><span class="sub">Last 2 minutes · each lane has its own scale</span></div><div class="mult" id="mult"></div></div>
+   <div class="card"><h2>At a glance</h2><table><tbody id="glance"></tbody></table></div>
+  </div>
+  <div id="groups"></div>
+ </div>
+</section>
+
+<section id="codes">
+ <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Trouble codes</h2><div class="row"><button id="readBtn">Read codes</button><button id="clrBtn">Clear codes</button><button class="pri" data-go="ask">Ask Claude</button></div></div>
+ <p class="sub" id="codeWhen">Connect to the truck, then tap Read codes.</p>
+ <div class="codes" id="codeList"></div>
+ <div class="card" id="ffCard" style="margin-top:14px"><h2>Freeze frame</h2><div id="ff" class="sub">A snapshot the engine computer saves the moment a check engine code sets. Shown here after reading codes, if there is one.</div></div>
+ <p class="note" style="margin-top:12px">This reads engine (powertrain) codes, which every OBD2 tool can reach. Cluster, headlight, tire pressure and other body codes live in Dodge-only modules this page can't read yet.</p>
+</section>
+
+<section id="mon">
+ <div class="two">
+  <div class="card"><h2>Emissions readiness</h2><p class="sub" id="milTxt">Connect to read.</p><table><thead><tr><th>Monitor</th><th>Status</th></tr></thead><tbody id="monT"></tbody></table></div>
+  <div class="card"><h2>What this means</h2><p>Each monitor is a self-test the engine computer runs while you drive. Ready means it passed since codes were last cleared. Smog checks want them all Ready.</p><p class="sub">After clearing codes or disconnecting the battery, expect a few days of mixed driving before they all show Ready again.</p></div>
+ </div>
+</section>
+
+<section id="sensors">
+ <div class="rate"><span><b id="selCount">0</b> sensors picked</span><span>each updates about <b id="hz">–</b> times a second</span><span class="sub" id="rateNote">The dongle shares its speed across everything you pick.</span></div>
+ <div class="presets" id="presets"></div>
+ <div id="pick"></div>
+</section>
+
+<section id="logs">
+ <div class="logs" id="logList"></div>
+ <p class="note" style="margin-top:12px">Logs are saved in this browser on this device. Download makes a CSV file you can open in Sheets or Excel, or upload to Claude.</p>
+</section>
+
+<section id="ask">
+ <div class="two">
+  <div>
+   <div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Summary for Claude</h2><select id="askSel" aria-label="Which data"></select></div>
+   <pre id="sum"></pre>
+  </div>
+  <div class="card">
+   <h2>Send it</h2>
+   <p>Copy the summary and paste it into Claude or ChatGPT. For the full detail, share or download the CSV and attach it too.</p>
+   <div class="row"><button class="pri" id="copyBtn">Copy summary</button><button id="shareBtn">Share CSV</button><button id="dlBtn">Download CSV</button></div>
+   <p class="sub" style="margin-top:10px">On your phone, Share CSV opens the share sheet so you can pick the Claude app.</p>
+  </div>
+ </div>
+</section>
+
+<section id="info">
+ <div class="two">
+  <div class="card"><h2>Truck</h2><dl id="truckDl"></dl></div>
+  <div class="card"><h2>Recalls</h2><p>Copy your VIN and paste it into the <a href="https://www.nhtsa.gov/recalls" target="_blank" rel="noopener">NHTSA recall lookup</a>. A dealer fixes open recalls for free.</p><button id="vinCopy">Copy VIN</button></div>
+  <div class="card"><h2>Your notes</h2><p class="sub">Saved in this browser only, and added to the summary for Claude.</p><textarea id="notes" rows="6" placeholder="Mileage, recent repairs, things you've noticed…"></textarea></div>
+ </div>
+</section>
+
+<section id="setup">
+ <div class="two">
+  <div class="card">
+   <h2>Connect your scanner</h2>
+   <p>1. Plug the dongle into the port under the dash and turn the key to On (engine running is fine).</p>
+   <p>2. Close RepairSolutions2 completely. Only one app can use the dongle at a time.</p>
+   <p>3. Tap Bluetooth, then pick the dongle from the list Chrome shows.</p>
+   <div class="row"><button class="pri" id="bleBtn">Bluetooth</button><button id="serBtn" class="g-only">Classic Bluetooth (computer)</button><button id="demoBtn">Demo truck</button><button id="discBtn">Disconnect</button></div>
+   <p class="sub" style="margin-top:12px">Use the Chrome app on Android, or Chrome on a Mac. Safari and the Claude app can't use Bluetooth.</p>
+   <details style="margin-top:10px"><summary>Advanced</summary><label class="sub" for="uuid">Extra Bluetooth service ID to try</label><input id="uuid" placeholder="e.g. 0000fff0-0000-1000-8000-00805f9b34fb"></details>
+  </div>
+  <div class="card">
+   <div class="row" style="justify-content:space-between"><h2 style="margin:0">Connection log</h2><button id="logCopy">Copy log</button></div>
+   <p class="sub">If something doesn't work, copy this and send it to Claude.</p>
+   <pre id="clog" class="clog"></pre>
+  </div>
+ </div>
+</section>
+</main>
+</div>
+
+<dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="obd.js"></script>
+<script src="app.js"></script>
+</body></html>

@@ -1,0 +1,202 @@
+// OBD2 over an ELM327-style adapter: transports, command queue, PID decoding, trouble codes.
+// Everything here talks only to the adapter. No data leaves the browser.
+(function(){
+const F=c=>c*1.8+32, MI=k=>k*0.621371, PCT=a=>a*100/255, TRIM=a=>(a-128)*100/128;
+// pid, key, label, unit, group, data bytes, decode, decimals, demo [raw base, raw swing]
+const PIDS=[
+ ['0C','rpm','Engine RPM','rpm','Engine',2,(a,b)=>(a*256+b)/4,0,[3200,220]],
+ ['0D','spd','Vehicle speed','mph','Engine',1,a=>MI(a),0,[0,0]],
+ ['04','load','Engine load','%','Engine',1,PCT,0,[55,8]],
+ ['43','aload','Absolute load','%','Engine',2,(a,b)=>(a*256+b)*100/255,0,[61,6]],
+ ['0E','adv','Timing advance','°','Engine',1,a=>a/2-64,1,[152,6]],
+ ['1F','run','Run time since start','s','Engine',2,(a,b)=>a*256+b,0,[222,0]],
+ ['05','ect','Coolant temp','°F','Temperatures',1,a=>F(a-40),0,[131,1]],
+ ['0F','iat','Intake air temp','°F','Temperatures',1,a=>F(a-40),0,[71,1]],
+ ['46','amb','Outside air temp','°F','Temperatures',1,a=>F(a-40),0,[56,0]],
+ ['3C','cat1','Catalyst temp B1','°F','Temperatures',2,(a,b)=>F((a*256+b)/10-40),0,[4780,60]],
+ ['3D','cat2','Catalyst temp B2','°F','Temperatures',2,(a,b)=>F((a*256+b)/10-40),0,[4700,60]],
+ ['0B','map','Manifold pressure','kPa','Air & throttle',1,a=>a,0,[34,3]],
+ ['33','baro','Barometric pressure','kPa','Air & throttle',1,a=>a,0,[91,0]],
+ ['10','maf','Air flow rate','g/s','Air & throttle',2,(a,b)=>(a*256+b)/100,1,null],
+ ['11','tps','Throttle position','%','Air & throttle',1,PCT,0,[36,1]],
+ ['45','rtps','Relative throttle','%','Air & throttle',1,PCT,0,[10,1]],
+ ['4C','ctps','Commanded throttle','%','Air & throttle',1,PCT,0,[33,1]],
+ ['49','app','Gas pedal position','%','Air & throttle',1,PCT,0,[38,0]],
+ ['06','stft1','Short fuel trim B1','%','Fuel',1,TRIM,1,[130,4]],
+ ['08','stft2','Short fuel trim B2','%','Fuel',1,TRIM,1,[127,4]],
+ ['07','ltft1','Long fuel trim B1','%','Fuel',1,TRIM,1,[132,0]],
+ ['09','ltft2','Long fuel trim B2','%','Fuel',1,TRIM,1,[131,0]],
+ ['03','fss','Fuel system','','Fuel',2,a=>({1:'Open loop',2:'Closed loop',4:'Open loop (load)',8:'Open loop (fault)',16:'Closed loop (fault)'}[a]||'Off'),null,[512,0]],
+ ['44','lam','Commanded air/fuel','λ','Fuel',2,(a,b)=>(a*256+b)/32768,2,[32768,0]],
+ ['2F','fuel','Fuel level','%','Fuel',1,PCT,0,[247,0]],
+ ['14','o2b1','O2 bank 1 upstream','V','Oxygen sensors',2,a=>a/200,2,[23295,19200]],
+ ['18','o2b2','O2 bank 2 upstream','V','Oxygen sensors',2,a=>a/200,2,[23295,19200]],
+ ['15','o2b1s2','O2 bank 1 downstream','V','Oxygen sensors',2,a=>a/200,2,[35071,1536]],
+ ['19','o2b2s2','O2 bank 2 downstream','V','Oxygen sensors',2,a=>a/200,2,[34047,1536]],
+ ['2E','purge','EVAP purge','%','Emissions',1,PCT,0,[46,8]],
+ ['32','evap','EVAP pressure','Pa','Emissions',2,(a,b)=>((a*256+b)<<16>>16)/4,0,[65056,80]],
+ ['21','mil','Miles with check engine light on','mi','Emissions',2,(a,b)=>MI(a*256+b),0,[0,0]],
+ ['31','dclr','Miles since codes cleared','mi','Emissions',2,(a,b)=>MI(a*256+b),0,[6727,0]],
+ ['30','warm','Warm-ups since codes cleared','','Emissions',1,a=>a,0,[255,0]],
+ ['42','volt','Module voltage','V','Electrical',2,(a,b)=>(a*256+b)/1000,2,[14400,80]]
+].map(r=>({pid:r[0],key:r[1],label:r[2],unit:r[3],group:r[4],bytes:r[5],dec:r[6],dp:r[7],sim:r[8]}));
+const BY_KEY={},BY_PID={};PIDS.forEach(p=>{BY_KEY[p.key]=p;BY_PID[p.pid]=p});
+
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const enc=new TextEncoder(),dec=new TextDecoder();
+
+// ---------- transports ----------
+// Bluetooth Low Energy (Web Bluetooth). Works in Chrome on Android, Mac, Windows.
+const BLE_SERVICES=[0xfff0,0xffe0,0x18f0,0xffb0,0xae30,0xfee7,
+ 'e7810a71-73ae-499d-8c15-faa9aef0c3f2', // Vgate / iCar
+ '49535343-fe7d-4ae5-8fa9-9fafd205e455', // Microchip transparent UART
+ '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART
+ '0000fff0-0000-1000-8000-00805f9b34fb'];
+class BLE{
+ get name(){return 'Bluetooth LE'}
+ async open(log,extra=[]){
+  if(!navigator.bluetooth)throw new Error('This browser has no Bluetooth. Use the Chrome app on Android or Chrome on a Mac or PC.');
+  this.dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[...BLE_SERVICES,...extra]});
+  log('Picked: '+(this.dev.name||'unnamed device'));
+  this.dev.addEventListener('gattserverdisconnected',()=>{log('Bluetooth link dropped');this.onClose&&this.onClose()});
+  const g=await this.dev.gatt.connect();log('Bluetooth link open');
+  let svcs=[];try{svcs=await g.getPrimaryServices()}catch(e){log('No readable services: '+e.message)}
+  for(const s of svcs){
+   let rx=null,tx=null;log('Service '+s.uuid);
+   for(const c of await s.getCharacteristics()){const p=c.properties;
+    log('  '+c.uuid+' ['+[p.read&&'read',p.write&&'write',p.writeWithoutResponse&&'write-fast',p.notify&&'notify',p.indicate&&'indicate'].filter(Boolean).join(' ')+']');
+    if(!rx&&(p.notify||p.indicate))rx=c;if(!tx&&(p.write||p.writeWithoutResponse))tx=c}
+   if(rx&&tx&&!this.rx){this.rx=rx;this.tx=tx}
+  }
+  if(!this.rx)throw new Error('Connected, but found no data channel. Copy this log and send it to Claude.');
+  log('Using '+this.rx.uuid.slice(4,8)+' to listen and '+this.tx.uuid.slice(4,8)+' to talk');
+  await this.rx.startNotifications();
+  this.rx.addEventListener('characteristicvaluechanged',e=>this.onData&&this.onData(dec.decode(e.target.value)));
+ }
+ async write(s){const b=enc.encode(s);for(let i=0;i<b.length;i+=20){const ch=b.slice(i,i+20);
+  if(this.tx.properties.writeWithoutResponse&&this.tx.writeValueWithoutResponse)await this.tx.writeValueWithoutResponse(ch);else await this.tx.writeValue(ch)}}
+ async close(){try{this.dev&&this.dev.gatt.connected&&this.dev.gatt.disconnect()}catch(e){}}
+}
+// Classic Bluetooth serial (Web Serial). Chrome on a Mac or PC only, after pairing the dongle in system settings.
+const SPP='00001101-0000-1000-8000-00805f9b34fb';
+class Serial{
+ get name(){return 'Classic Bluetooth'}
+ async open(log){
+  if(!navigator.serial)throw new Error('Classic Bluetooth needs Chrome on a Mac or PC.');
+  this.port=await navigator.serial.requestPort({allowedBluetoothServiceClassIds:[SPP]});
+  await this.port.open({baudRate:38400});log('Serial port open');
+  this.w=this.port.writable.getWriter();this.reading=true;
+  (async()=>{this.r=this.port.readable.getReader();try{while(this.reading){const {value,done}=await this.r.read();if(done)break;this.onData&&this.onData(dec.decode(value))}}catch(e){log('Serial read stopped: '+e.message)}
+   this.onClose&&this.onClose()})();
+ }
+ write(s){return this.w.write(enc.encode(s))}
+ async close(){this.reading=false;try{await this.r.cancel()}catch(e){}try{this.w.releaseLock();await this.port.close()}catch(e){}}
+}
+// Demo truck: answers like an ELM327 so every screen can be tried without the truck.
+class Demo{
+ get name(){return 'Demo truck'}
+ async open(log){log('Demo mode: these are made-up numbers, not your truck')}
+ write(s){const c=s.trim().toUpperCase().replace(/\s/g,'');setTimeout(()=>this.onData&&this.onData(demoReply(c)+'\r\r>'),20+Math.random()*25)}
+ close(){this.onClose&&this.onClose()}
+}
+const hex=(n,b)=>n.toString(16).toUpperCase().padStart(b*2,'0');
+function demoBits(base){let bits=0n;for(let i=0;i<32;i++){const pid=hex(base+1+i,1);if((BY_PID[pid]&&BY_PID[pid].sim)||pid==='01'||(i===31&&base<0x40))bits|=1n<<BigInt(31-i)}return bits.toString(16).toUpperCase().padStart(8,'0')}
+function demoReply(c){
+ if(c==='ATZ'||c==='ATI')return 'ELM327 v1.5';
+ if(c==='ATDPN')return 'A6';if(c==='ATRV')return '14.4V';if(c.startsWith('AT'))return 'OK';
+ if(/^01(00|20|40)$/.test(c))return '41'+c.slice(2)+demoBits(parseInt(c.slice(2),16));
+ if(c==='0101')return '41010007E500';
+ if(c.startsWith('01')){const p=BY_PID[c.slice(2,4)];if(!p||!p.sim)return 'NO DATA';
+  const max=2**(8*p.bytes)-1,ph=parseInt(p.pid,16);let raw=Math.round(p.sim[0]+p.sim[1]*Math.sin(Date.now()/(1800+ph*40)+ph));
+  return '41'+p.pid+hex(Math.max(0,Math.min(max,raw)),p.bytes)}
+ if(c==='03')return '4300';if(c==='07')return '47010442';if(c==='0A')return '4A00';if(c==='04')return '44';
+ if(c==='0902'){const d='490201'+[...'DEMO0TRUCK0000000'].map(ch=>hex(ch.charCodeAt(0),1)).join('');const f=[d.slice(0,12)];for(let i=12;i<d.length;i+=14)f.push(d.slice(i,i+14));return '014\r'+f.map((x,i)=>i+':'+x).join('\r')}
+ return 'NO DATA';
+}
+
+// ---------- ELM327 command queue ----------
+class ELM{
+ constructor(t,log){this.t=t;this.log=log;this.buf='';this.q=Promise.resolve();this.can=true;
+  t.onData=s=>{this.buf+=s;const i=this.buf.indexOf('>');if(i<0)return;const r=this.buf.slice(0,i);this.buf=this.buf.slice(i+1);if(this.res)this.res(r)}}
+ send(cmd,ms=3000){
+  const p=this.q.then(()=>new Promise((ok,bad)=>{
+   const to=setTimeout(()=>{this.res=null;this.buf='';bad(new Error('No answer to '+cmd))},ms);
+   this.res=r=>{clearTimeout(to);this.res=null;ok(r.replace(/\0/g,'').split(/[\r\n]+/).map(l=>l.trim()).filter(l=>l&&l!==cmd&&!/^SEARCHING/i.test(l)))};
+   Promise.resolve(this.t.write(cmd+'\r')).catch(e=>{clearTimeout(to);this.res=null;bad(e)});
+  }));
+  this.q=p.catch(()=>{});return p;
+ }
+ async init(){
+  const L=this.log,info={};
+  try{await this.send('ATZ',6000)}catch(e){L('Reset got no answer, trying anyway')}
+  await sleep(300);
+  for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP0']){try{const r=await this.send(c);L(c+' → '+r.join(' '))}catch(e){L(e.message)}}
+  try{info.adapter=(await this.send('ATI')).join(' ');L('Adapter says: '+info.adapter)}catch(e){}
+  try{info.battery=(await this.send('ATRV')).join(' ');L('Battery at the plug: '+info.battery)}catch(e){}
+  L('Talking to the truck (first time can take 10 seconds)…');
+  const sup=new Set();
+  const first=await this.send('0100',15000);L('0100 → '+first.join(' '));
+  if(!first.some(l=>l.replace(/\s/g,'').startsWith('4100')))throw new Error('The truck did not answer. Is the key On? Reply was: '+first.join(' '));
+  let r=first;for(const base of [0,0x20,0x40]){
+   if(base){try{r=await this.send('01'+hex(base,1),4000)}catch(e){break}}
+   const l=r.map(x=>x.replace(/\s/g,'')).find(x=>x.startsWith('41'+hex(base,1)));if(!l)break;
+   const bits=parseInt(l.slice(4,12),16);for(let i=0;i<32;i++)if(bits&(1<<(31-i)))sup.add(hex(base+1+i,1));
+   if(!sup.has(hex(base+0x20,1)))break;
+  }
+  try{const d=(await this.send('ATDPN')).join('').replace(/^A/,'');info.protocol=PROTOCOLS[d]||d;this.can=/^[6-9A-C]$/.test(d);L('Protocol: '+info.protocol)}catch(e){}
+  L('The truck offers '+[...sup].filter(p=>BY_PID[p]).length+' of the sensors this page knows');
+  return {sup,info};
+ }
+}
+const PROTOCOLS={1:'SAE J1850 PWM',2:'SAE J1850 VPW',3:'ISO 9141-2',4:'ISO 14230 KWP (5 baud)',5:'ISO 14230 KWP (fast)',6:'CAN 11-bit 500k',7:'CAN 29-bit 500k',8:'CAN 11-bit 250k',9:'CAN 29-bit 250k'};
+
+// ---------- parsing ----------
+const strip=lines=>lines.map(l=>l.replace(/\s/g,'').toUpperCase());
+function mode01(lines,p){
+ const L=strip(lines);for(let l of L){l=l.replace(/^\d:/,'');if(l.startsWith('41'+p.pid)){const b=(l.slice(4).match(/../g)||[]).map(h=>parseInt(h,16));if(b.length<p.bytes)continue;return p.dec(...b)}}
+ return null;
+}
+function mode02(lines,p){
+ const L=strip(lines);for(let l of L){l=l.replace(/^\d:/,'');if(l.startsWith('42'+p.pid+'00')){const b=(l.slice(6).match(/../g)||[]).map(h=>parseInt(h,16));if(b.length<p.bytes)continue;return p.dec(...b)}}
+ return null;
+}
+function dtc(h){const n=parseInt(h,16);if(!n)return null;return 'PCBU'[n>>14]+((n>>12)&3)+h.slice(1)}
+function dtcs(lines,head,can){
+ const L=strip(lines).filter(l=>/^[0-9A-F:]+$/.test(l));let msgs;
+ if(L.some(l=>/^\d:/.test(l)))msgs=[L.filter(l=>/^\d:/.test(l)).map(l=>l.slice(2)).join('')];else msgs=L.filter(l=>l.startsWith(head));
+ const out=new Set();
+ for(let m of msgs){if(!m.startsWith(head))continue;m=m.slice(2);if(can)m=m.slice(2);for(let i=0;i+4<=m.length;i+=4){const d=dtc(m.slice(i,i+4));if(d)out.add(d)}}
+ return [...out];
+}
+function vin(lines){
+ const L=strip(lines);let h;
+ if(L.some(l=>/^\d:/.test(l)))h=L.filter(l=>/^\d:/.test(l)).map(l=>l.slice(2)).join('').replace(/^490201/,'');
+ else h=L.filter(l=>l.startsWith('4902')).map(l=>l.slice(6)).join('');
+ return (h.match(/../g)||[]).map(x=>String.fromCharCode(parseInt(x,16))).join('').replace(/[^A-Z0-9]/g,'').slice(-17);
+}
+function monitors(lines){
+ const l=strip(lines).map(x=>x.replace(/^\d:/,'')).find(x=>x.startsWith('4101'));if(!l)return null;
+ const [A,B,C,D]=(l.slice(4).match(/../g)||[]).map(h=>parseInt(h,16));
+ const m=[];const add=(n,avail,inc)=>m.push({name:n,status:avail?(inc?'Not ready':'Ready'):'Not on this truck'});
+ [['Misfire',0],['Fuel system',1],['Components',2]].forEach(([n,b])=>add(n,B&(1<<b),B&(1<<(b+4))));
+ if(!(B&8))[['Catalyst',0],['Heated catalyst',1],['EVAP (fuel vapor leaks)',2],['Secondary air',3],['O2 sensors',5],['O2 sensor heaters',6],['EGR',7]].forEach(([n,b])=>add(n,C&(1<<b),D&(1<<b)));
+ return {mil:!!(A&0x80),count:A&0x7f,list:m};
+}
+
+// Short plain-English notes for common engine codes. Anything else gets a look-up link.
+const DTC_TXT={
+ P0068:'Manifold pressure and throttle readings disagree',P0106:'Manifold pressure sensor reading out of range',P0107:'Manifold pressure sensor reading too low',P0108:'Manifold pressure sensor reading too high',
+ P0112:'Intake air temp sensor reading too low',P0113:'Intake air temp sensor reading too high',P0117:'Coolant temp sensor reading too low',P0118:'Coolant temp sensor reading too high',
+ P0121:'Throttle position sensor reading out of range',P0122:'Throttle position sensor reading too low',P0123:'Throttle position sensor reading too high',P0125:'Engine slow to warm up enough for closed loop',P0128:'Engine running cooler than expected (often the thermostat)',
+ P0131:'Bank 1 upstream O2 sensor voltage low',P0132:'Bank 1 upstream O2 sensor voltage high',P0133:'Bank 1 upstream O2 sensor slow to respond',P0135:'Bank 1 upstream O2 sensor heater circuit',P0137:'Bank 1 downstream O2 sensor voltage low',P0138:'Bank 1 downstream O2 sensor voltage high',P0141:'Bank 1 downstream O2 sensor heater circuit',
+ P0151:'Bank 2 upstream O2 sensor voltage low',P0152:'Bank 2 upstream O2 sensor voltage high',P0153:'Bank 2 upstream O2 sensor slow to respond',P0155:'Bank 2 upstream O2 sensor heater circuit',P0157:'Bank 2 downstream O2 sensor voltage low',P0158:'Bank 2 downstream O2 sensor voltage high',P0161:'Bank 2 downstream O2 sensor heater circuit',
+ P0171:'Bank 1 running lean (too much air or too little fuel)',P0172:'Bank 1 running rich',P0174:'Bank 2 running lean (too much air or too little fuel)',P0175:'Bank 2 running rich',
+ P0300:'Random or multiple cylinder misfire',P0301:'Cylinder 1 misfire',P0302:'Cylinder 2 misfire',P0303:'Cylinder 3 misfire',P0304:'Cylinder 4 misfire',P0305:'Cylinder 5 misfire',P0306:'Cylinder 6 misfire',P0307:'Cylinder 7 misfire',P0308:'Cylinder 8 misfire',
+ P0325:'Knock sensor circuit',P0335:'Crankshaft position sensor circuit',P0340:'Camshaft position sensor circuit',P0420:'Bank 1 catalytic converter below efficiency',P0430:'Bank 2 catalytic converter below efficiency',
+ P0440:'EVAP system fault',P0441:'EVAP purge flow problem',P0442:'Small EVAP leak (often the gas cap)',P0455:'Large EVAP leak (check the gas cap first)',P0456:'Very small EVAP leak',P0457:'EVAP leak, gas cap loose or missing',
+ P0500:'Vehicle speed sensor',P0505:'Idle air control problem',P0506:'Idle speed lower than expected',P0507:'Idle speed higher than expected',P0522:'Oil pressure sensor reading low',P0523:'Oil pressure sensor reading high',
+ P0562:'System voltage low',P0563:'System voltage high',P0600:'Engine computer communication fault',P0601:'Engine computer memory fault',P0700:'Transmission computer has a code stored',P0740:'Torque converter clutch circuit',P0750:'Shift solenoid A',P0755:'Shift solenoid B',
+ P1281:'Engine is cold too long (Chrysler, often the thermostat)',P1491:'Radiator fan relay circuit (Chrysler)',P1684:'Battery was disconnected recently (Chrysler, normal after battery work)'
+};
+window.OBD={PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,sleep,hex};
+})();

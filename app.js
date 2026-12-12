@@ -1,0 +1,257 @@
+{
+const O=window.OBD,$=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const toast=t=>{const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2200)};
+
+// ---------- saved logs (IndexedDB) ----------
+const db=(()=>{let p;const open=()=>p||(p=new Promise((ok,bad)=>{const r=indexedDB.open('dakota',1);r.onupgradeneeded=()=>r.result.createObjectStore('logs',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error)}));
+ const run=async(mode,fn)=>{const d=await open();return new Promise((ok,bad)=>{const t=d.transaction('logs',mode);const r=fn(t.objectStore('logs'));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>bad(t.error)})};
+ return {put:l=>run('readwrite',s=>s.put(l)),all:()=>run('readonly',s=>s.getAll()),del:id=>run('readwrite',s=>s.delete(id))}})();
+
+// ---------- state ----------
+const DEFAULT=['rpm','spd','load','adv','ect','iat','map','tps','stft1','stft2','ltft1','ltft2','fss','o2b1','o2b2','o2b1s2','o2b2s2','volt'];
+const E=['rpm','spd','volt','stft1','stft2','ect'];
+const LANES=[['RPM',['rpm']],['Short trims',['stft1','stft2']],['O2 upstream',['o2b1','o2b2']],['Voltage',['volt']]];
+const PRESETS={'Everything':O.PIDS.map(p=>p.key),'Cold start':['ect','iat','volt','rpm','fss','stft1','stft2','o2b1'],'Fuel trims':['rpm','load','map','stft1','stft2','ltft1','ltft2','o2b1','o2b2','fss'],'Catalyst & O2':['o2b1','o2b2','o2b1s2','o2b2s2','cat1','cat2','rpm','load'],'Battery & charging':['volt','rpm','ect','load'],'Highway drive':['spd','rpm','load','map','tps','ect','stft1','stft2','ltft1','ltft2','adv','volt']};
+const st={elm:null,tr:null,sup:null,on:new Set(ls.get('dakOn',DEFAULT)),vals:{},hist:{},rate:0,rec:null,codes:null,mon:null,info:ls.get('dakInfo',{}),phone:false,cur:'dash',busy:false};
+const saveOn=()=>ls.set('dakOn',[...st.on]);
+const K=k=>O.BY_KEY[k];
+const fmt=(k,v)=>v==null?'–':typeof v==='string'?v:v.toFixed(K(k).dp);
+const active=()=>[...st.on].filter(k=>K(k)&&(!st.sup||st.sup.has(K(k).pid)));
+
+// ---------- connection log ----------
+const logLines=[];
+function log(t){const d=new Date();logLines.push(d.toLocaleTimeString()+'  '+t);if(logLines.length>400)logLines.shift();const e=$('clog');e.textContent=logLines.join('\n');e.scrollTop=e.scrollHeight}
+
+// ---------- connect ----------
+async function connect(T){
+ if(st.busy)return;if(st.elm)await disconnect();
+ st.busy=true;const tr=new T();setConn('Connecting…',false);
+ try{
+  await tr.open(log,(($('uuid').value||'').trim()?[$('uuid').value.trim().toLowerCase()]:[]));
+  tr.onClose=()=>{if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
+  const elm=new O.ELM(tr,log);const {sup,info}=await elm.init();
+  st.tr=tr;st.elm=elm;st.sup=sup;st.demo=T===O.Demo;
+  Object.assign(st.info,info);
+  setConn((st.demo?'Demo truck':'Connected')+' · '+(info.protocol||'OBD2'),true);
+  await readMonitors();
+  try{const v=O.vin(await elm.send('0902',5000));if(v.length>=11){st.info.vin=v;log('VIN read')}}catch(e){log('VIN: '+e.message)}
+  if(!st.demo)ls.set('dakInfo',st.info);
+  await readCodes(true);
+  toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
+ }catch(e){log('Stopped: '+e.message);setConn('Not connected',false);toast(e.name==='NotFoundError'?'No device picked':'Could not connect. See the log.');try{await tr.close()}catch(x){}}
+ st.busy=false;route();
+}
+async function disconnect(){st.polling=false;const t=st.tr;st.elm=null;st.tr=null;if(t)await t.close();setConn('Not connected',false)}
+function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on)}
+
+// ---------- live polling ----------
+async function poll(){
+ if(st.polling)return;st.polling=true;let n=0,t0=performance.now(),fails=0;
+ while(st.polling&&st.elm){
+  const keys=active();if(!keys.length){await O.sleep(400);continue}
+  for(const k of keys){
+   if(!st.polling||!st.elm)break;
+   if(st.pause){await st.pause}
+   try{const v=O.mode01(await st.elm.send('01'+K(k).pid,2500),K(k));fails=0;
+    if(v!==null){st.vals[k]=v;if(typeof v==='number'){const h=st.hist[k]=st.hist[k]||[];h.push(v);if(h.length>160)h.shift()}n++}}
+   catch(e){log(e.message);if(++fails>=6){log('Too many missed answers, stopping live reads. Reconnect to try again.');st.polling=false;break}}
+   const now=performance.now();if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
+  }
+  if(st.rec)recRow();
+ }
+ st.polling=false;
+}
+// Run a one-off job (codes, monitors) between live reads.
+async function job(fn){let done;st.pause=new Promise(r=>done=r);try{return await fn()}finally{st.pause=null;done()}}
+
+// ---------- recording ----------
+let wake=null;
+async function recStart(){
+ if(!st.elm){toast('Connect first');location.hash='setup';return}
+ const keys=active();st.rec={id:Date.now(),start:Date.now(),keys,rows:[],marks:[],name:defaultName()};
+ try{wake=await navigator.wakeLock.request('screen')}catch(e){}
+ st.saveT=setInterval(()=>st.rec&&db.put(st.rec).catch(()=>{}),15000);
+ drawRec();
+}
+async function recStop(){
+ const r=st.rec;st.rec=null;clearInterval(st.saveT);try{wake&&wake.release()}catch(e){}wake=null;
+ if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.demo=!!st.demo;if(r.rows.length){await db.put(r);toast('Saved to Logs')}else{db.del(r.id).catch(()=>{});toast('Nothing recorded')}}
+ drawRec();
+}
+function recRow(){const r=st.rec;r.rows.push([Date.now(),...r.keys.map(k=>st.vals[k]??null)])}
+function defaultName(){const h=new Date().getHours();return (h<11?'Morning':h<17?'Afternoon':'Evening')+' drive'}
+function drawRec(){
+ const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');
+ if(st.rec){const e=Math.floor((Date.now()-st.rec.start)/1000);$('clock').textContent=String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0');$('recTxt').textContent=`Recording · ${st.rec.keys.length} sensors · ${st.rec.rows.length.toLocaleString()} rows`}
+ else{$('clock').textContent='00:00';$('recTxt').textContent=st.elm?`Live · ${active().length} sensors · ${st.rate.toFixed(1)} reads/sec · tap red to record`:'Connect to the truck, then tap red to record'}
+}
+$('recBtn').addEventListener('click',()=>st.rec?recStop():recStart());
+$('markBtn').addEventListener('click',()=>{if(!st.rec){toast('Start recording to mark moments');return}const note=`Mark ${st.rec.marks.length+1}`;st.rec.marks.push({t:Date.now(),note});toast(note+' saved')});
+
+// ---------- dashboard ----------
+const pts=(a,w,h,mn,mx)=>{if(a.length<2)return'';const r=mx-mn||1;return a.map((v,i)=>`${(i/(a.length-1)*w).toFixed(1)},${(h-3-(v-mn)/r*(h-6)).toFixed(1)}`).join(' ')};
+const mm=k=>{const h=st.hist[k]||[];if(!h.length)return'';const d=K(k).dp;return `${Math.min(...h).toFixed(d)} – ${Math.max(...h).toFixed(d)}`};
+const isOn=k=>active().includes(k);
+function groups(){
+ const keys=active();const g=[...new Set(O.PIDS.map(p=>p.group))];
+ $('groups').innerHTML=keys.length?g.map(c=>{const l=O.PIDS.filter(p=>p.group===c&&keys.includes(p.key));return l.length?`<div class="grp"><h3>${c}</h3><div class="dense">${l.map(p=>`<div class="cell"><span class="lab">${p.label}</span><span class="num">${fmt(p.key,st.vals[p.key])}</span><span class="u">${p.unit}</span><div class="mm">${mm(p.key)}</div></div>`).join('')}</div></div>`:''}).join(''):'<p class="empty">No sensors picked. Choose some under Sensors.</p>';
+}
+function ess(){$('ess').innerHTML=E.map(k=>{const p=K(k),h=st.hist[k]||[],on=isOn(k);return `<div class="cell${on?'':' off'}"><span class="lab">${p.label}</span><span class="num">${on?fmt(k,st.vals[k]):'–'}</span><span class="u">${p.unit}</span>${on?`<svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h),Math.max(...h))}"/></svg>`:'<div class="mm">Not picked in Sensors</div>'}</div>`}).join('')}
+function mult(){const box=$('mult');const w=Math.max(200,(box.clientWidth||600)-140);const C=['var(--red)','var(--ink)'];
+ box.innerHTML=LANES.map(([n,ks])=>{const use=ks.filter(isOn);const all=use.flatMap(k=>st.hist[k]||[]);const mn=Math.min(...all),mx=Math.max(...all);
+  return `<div class="lane"><div class="k">${n}<b>${use.length?use.map(k=>fmt(k,st.vals[k])).join(' / '):'–'}</b></div>${use.length?`<svg viewBox="0 0 ${w} 56" preserveAspectRatio="none">${use.map((k,i)=>`<polyline fill="none" stroke="${C[i]}" stroke-width="2" points="${pts(st.hist[k]||[],w,56,mn,mx)}"/>`).join('')}</svg>`:'<span class="sub">Not picked or not offered by the truck</span>'}</div>`}).join('')}
+const multRO=new ResizeObserver(()=>st.cur==='dash'&&!st.phone&&mult());multRO.observe($('mult'));
+function glance(){
+ const v=st.vals,r=[];
+ if(v.volt!=null)r.push(['Charging',`${v.volt.toFixed(2)} V`,v.volt<13.2?'<span class="no">Low for a running engine. Normal is 13.8–14.8 V</span>':v.volt>15?'<span class="no">High. Normal is 13.8–14.8 V</span>':'Normal range is 13.8–14.8 V with the engine running']);
+ if(v.stft1!=null&&v.ltft1!=null){const a=v.stft1+v.ltft1,b=v.stft2!=null&&v.ltft2!=null?v.stft2+v.ltft2:null;const bad=Math.abs(a)>10||(b!=null&&Math.abs(b)>10);r.push(['Fuel trims',`${a.toFixed(1)}%${b!=null?' / '+b.toFixed(1)+'%':''}`,bad?'<span class="no">Over ±10% total. Worth a closer look</span>':'Total, bank 1 / bank 2. Under ±10% is healthy'])}
+ if(v.fss)r.push(['Fuel system',esc(v.fss),'Closed loop means the O2 sensors are steering the fuel']);
+ if(v.ect!=null)r.push(['Coolant',`${v.ect.toFixed(0)} °F`,v.ect>230?'<span class="no">Running hot</span>':'Fully warm is about 195–220 °F']);
+ r.push(['Engine codes',st.codes?(st.codes.stored.length?`<span class="no">${st.codes.stored.length} stored</span>`:'None'):'Not read yet',st.codes&&st.codes.pending.length?`${st.codes.pending.length} pending`:'']);
+ $('glance').innerHTML=r.map(x=>`<tr><td>${x[0]}</td><td><b>${x[1]}</b><div class="sub">${x[2]}</div></td></tr>`).join('');
+}
+function alertCard(){
+ const a=$('alert');
+ if(!st.elm){a.innerHTML=`<div><b>Not connected.</b> <span class="sub">Plug in the dongle, key On, then connect.</span></div><button data-go="setup">Connect</button>`;return}
+ const c=st.codes,n=c?c.stored.length+c.pending.length+c.perm.length:0;
+ a.innerHTML=`<div><b>${c?(n?n+' engine code'+(n>1?'s':''):'No engine codes'):'Codes not read yet'}.</b> <span class="sub">${st.mon?(st.mon.mil?'Check engine light ON · ':'Check engine light off · ')+(st.mon.list.every(m=>m.status!=='Not ready')?'emissions ready':'some monitors not ready'):''}</span></div><button data-go="codes">Review codes</button>`;
+}
+function liveDraw(){drawRec();if(st.cur!=='dash')return;alertCard();if(st.phone)ess();else{groups();mult();glance()}}
+setInterval(liveDraw,600);
+
+// ---------- codes ----------
+async function readCodes(quiet){
+ if(!st.elm){toast('Connect first');return}
+ const can=st.elm.can;
+ await job(async()=>{
+  const g=async(c,h)=>{try{return O.dtcs(await st.elm.send(c,5000),h,can)}catch(e){log(c+': '+e.message);return[]}};
+  const stored=await g('03','43'),pending=await g('07','47'),perm=await g('0A','4A');
+  st.codes={stored,pending,perm,at:Date.now()};
+  st.ff=null;
+  if(stored.length){try{const ff={};for(const k of ['load','ect','stft1','ltft1','stft2','ltft2','map','rpm','spd','adv','iat','tps','fss']){const v=O.mode02(await st.elm.send('02'+K(k).pid+'00',2500),K(k));if(v!==null)ff[k]=v}st.ff=ff}catch(e){log('Freeze frame: '+e.message)}}
+ });
+ await readMonitors();
+ log(`Codes: ${st.codes.stored.length} stored, ${st.codes.pending.length} pending, ${st.codes.perm.length} permanent`);
+ if(!quiet)toast('Codes read');drawCodes();
+}
+async function readMonitors(){if(!st.elm)return;await job(async()=>{try{st.mon=O.monitors(await st.elm.send('0101',3000))}catch(e){log('Monitors: '+e.message)}});drawMon()}
+function drawCodes(){
+ const c=st.codes;
+ if(!c){$('codeList').innerHTML='';return}
+ $('codeWhen').textContent='Read at '+new Date(c.at).toLocaleTimeString()+(st.demo?' from the demo truck':'');
+ const all=[...c.stored.map(d=>[d,'active','Stored']),...c.pending.map(d=>[d,'pending','Pending']),...c.perm.map(d=>[d,'stored','Permanent'])];
+ $('codeList').innerHTML=all.length?all.map(([d,cls,lab])=>{const t=O.DTC_TXT[d];return `<details class="code"><summary><span class="cid">${esc(d)}</span><span><b>${t?esc(t):'Engine code'}</b><div class="sub">Engine computer</div></span><span class="tag ${cls}">${lab}</span></summary><div class="cbody"><div><h4>What the status means</h4><p>${lab==='Stored'?'Confirmed fault. Usually turns on the check engine light.':lab==='Pending'?'Seen once. It becomes Stored if it happens again on another drive.':'Can only be erased by the truck itself after it passes the self-test.'}</p></div><div><h4>Next step</h4><p>${t?'':'This page has no plain-English note for this one. '}Tap Ask Claude for causes and checks for your 4.7L.</p></div></div></details>`}).join(''):`<div class="card"><b class="ok">No engine codes.</b> <span class="sub">Stored, pending and permanent all empty.</span></div>`;
+ $('ff').innerHTML=st.ff&&Object.keys(st.ff).length?`<dl>${Object.entries(st.ff).map(([k,v])=>`<dt>${K(k).label}</dt><dd>${esc(fmt(k,v))} ${K(k).unit}</dd>`).join('')}</dl>`:(c.stored.length?'The truck sent no freeze frame.':'None, because there are no stored engine codes.');
+}
+function drawMon(){
+ const m=st.mon;if(!m)return;
+ $('milTxt').textContent=`Check engine light ${m.mil?'ON':'off'} · ${m.count} code${m.count===1?'':'s'} counted by the engine computer`;
+ $('monT').innerHTML=m.list.map(x=>`<tr><td>${x.name}</td><td>${x.status==='Ready'?'<span class="ok">Ready</span>':x.status==='Not ready'?'<span class="no">Not ready</span>':'<span class="sub">Not on this truck</span>'}</td></tr>`).join('');
+}
+$('readBtn').addEventListener('click',()=>readCodes(false));
+$('clrBtn').addEventListener('click',()=>{if(!st.elm){toast('Connect first');return}
+ ask('Clear all engine codes?','This turns off the check engine light and erases freeze frame data. The emissions monitors reset too, so the truck would fail a smog check until it has been driven for a few days. Engine off, key On is best.','Clear codes',async()=>{await job(async()=>{try{const r=await st.elm.send('04',5000);log('Clear → '+r.join(' '))}catch(e){log('Clear: '+e.message)}});await readCodes(true);toast('Codes cleared')})});
+
+// ---------- sensors ----------
+function pick(){
+ const cats=[...new Set(O.PIDS.map(p=>p.group))];
+ $('pick').innerHTML=cats.map(c=>`<div class="cat">${c}</div><div class="pick">${O.PIDS.filter(p=>p.group===c).map(p=>{const na=st.sup&&!st.sup.has(p.pid);return `<label class="${na?'na':''}"><input type="checkbox" data-k="${p.key}"${st.on.has(p.key)?' checked':''}${na?' disabled':''}>${p.label}<small>${na?'not offered':p.unit}</small></label>`}).join('')}</div>`).join('');rate()}
+function rate(){const n=active().length;const r=st.rate||14;$('selCount').textContent=n;$('hz').textContent=n?(r/n).toFixed(1):'–';$('rateNote').textContent=st.rate?`Right now the dongle is doing ${st.rate.toFixed(1)} reads a second, shared by everything you pick.`:'The dongle shares its speed across everything you pick. Around 10–20 reads a second is typical.'}
+$('pick').addEventListener('change',e=>{const k=e.target.dataset.k;e.target.checked?st.on.add(k):st.on.delete(k);saveOn();rate()});
+$('presets').innerHTML=Object.keys(PRESETS).map(n=>`<button data-p="${n}">${n}</button>`).join('')+'<button data-p="">Clear all</button>';
+$('presets').addEventListener('click',e=>{const p=e.target.dataset.p;if(p===undefined)return;st.on.clear();(PRESETS[p]||[]).forEach(k=>st.on.add(k));saveOn();pick()});
+
+// ---------- logs, CSV, summary ----------
+const dur=ms=>{const s=Math.round(ms/1000);return s<60?s+' s':Math.floor(s/60)+' min'+(s%60?' '+s%60+' s':'')};
+function csv(l){
+ const head=['time','seconds',...l.keys.map(k=>K(k).label+(K(k).unit?' ('+K(k).unit+')':'')),'mark'];
+ const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
+ const marks=[...(l.marks||[])];
+ const rows=l.rows.map(r=>{const m=marks.length&&marks[0].t<=r[0]?marks.shift().note:'';return [new Date(r[0]).toISOString(),((r[0]-l.start)/1000).toFixed(1),...r.slice(1).map((v,i)=>v==null?'':typeof v==='number'?v.toFixed(Math.max(K(l.keys[i]).dp??0,1)):v),m]});
+ return [head,...rows].map(r=>r.map(x=>q(String(x))).join(',')).join('\n');
+}
+const fname=l=>'dakota-'+new Date(l.start).toLocaleDateString('en-CA')+'-'+l.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
+function summary(l){
+ const pad=(s,n)=>String(s).padEnd(n),lines=[];
+ lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:''));
+ if(l){lines.push(`Log: ${l.name} · ${new Date(l.start).toLocaleString()} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
+  lines.push(pad('Sensor',30)+pad('min',10)+pad('avg',10)+'max');
+  l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);if(s.length)lines.push(pad(p.label,30)+[...new Set(s)].join(', '));return}
+   const d=p.dp??1;lines.push(pad(p.label+(p.unit?' '+p.unit:''),30)+pad(Math.min(...v).toFixed(d),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(d),10)+Math.max(...v).toFixed(d))});
+  if(l.marks&&l.marks.length){lines.push('');lines.push('Marked moments: '+l.marks.map(m=>`${m.note} at ${dur(m.t-l.start)} in`).join('; '))}}
+ else{lines.push('Live readings right now'+(st.demo?' · DEMO DATA':''));lines.push('');active().forEach(k=>lines.push(pad(K(k).label,30)+fmt(k,st.vals[k])+' '+K(k).unit))}
+ const c=(l&&l.codes)||st.codes,m=(l&&l.mon)||st.mon;
+ lines.push('');lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
+ if(m)lines.push('Check engine light: '+(m.mil?'ON':'off')+' · Monitors not ready: '+(m.list.filter(x=>x.status==='Not ready').map(x=>x.name).join(', ')||'none'));
+ const notes=ls.get('dakNotes','');if(notes)lines.push('','My notes: '+notes);
+ lines.push('','Question: anything here look off for this engine?');
+ return lines.join('\n');
+}
+function download(name,text){const u=URL.createObjectURL(new Blob([text],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}
+async function share(l){const f=new File([csv(l)],fname(l),{type:'text/csv'});
+ if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:l.name,text:summary(l)})}catch(e){if(e.name!=='AbortError')toast('Share failed')}}
+ else{download(fname(l),csv(l));toast('Sharing not available here, so it downloaded instead')}}
+let logs=[];
+async function drawLogs(){
+ try{logs=(await db.all()).sort((a,b)=>b.start-a.start)}catch(e){logs=[]}
+ $('logList').innerHTML=logs.length?logs.map(l=>`<div class="card log"><div><h3>${esc(l.name)}${l.demo?' <span class="tag pending">demo</span>':''}</h3><div class="sub">${new Date(l.start).toLocaleString()} · ${dur((l.end||l.start)-l.start)} · ${l.keys.length} sensors · ${l.rows.length.toLocaleString()} rows${l.marks&&l.marks.length?' · '+l.marks.length+' marks':''}</div></div><div class="acts"><button data-a="ask" data-id="${l.id}">Ask Claude</button><button data-a="csv" data-id="${l.id}">Download CSV</button><button data-a="share" data-id="${l.id}">Share</button><button data-a="ren" data-id="${l.id}">Rename</button><button data-a="del" data-id="${l.id}">Delete</button></div></div>`).join(''):'<div class="card"><b>No logs yet.</b> <span class="sub">Connect, then tap the red button on the dashboard to record.</span></div>';
+ drawAskSel();
+}
+$('logList').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const l=logs.find(x=>String(x.id)===b.dataset.id);if(!l)return;
+ if(b.dataset.a==='csv')download(fname(l),csv(l));
+ if(b.dataset.a==='share')share(l);
+ if(b.dataset.a==='ask'){askPick=String(l.id);location.hash='ask'}
+ if(b.dataset.a==='del')ask('Delete this log?',`"${l.name}" will be removed from this browser. Download the CSV first if you want to keep a copy.`,'Delete',async()=>{await db.del(l.id);drawLogs()});
+ if(b.dataset.a==='ren'){const card=b.closest('.log');const h=card.querySelector('h3');h.innerHTML=`<input value="${esc(l.name)}" aria-label="Log name">`;const i=h.querySelector('input');i.focus();i.select();const done=async()=>{l.name=i.value.trim()||l.name;await db.put(l);drawLogs()};i.addEventListener('keydown',ev=>{if(ev.key==='Enter')done()});i.addEventListener('blur',done)}
+});
+let askPick='live';
+function drawAskSel(){$('askSel').innerHTML=`<option value="live">Live readings now</option>`+logs.map(l=>`<option value="${l.id}">${esc(l.name)} · ${new Date(l.start).toLocaleDateString()}</option>`).join('');$('askSel').value=logs.some(l=>String(l.id)===askPick)?askPick:'live'}
+const curLog=()=>logs.find(l=>String(l.id)===$('askSel').value)||null;
+function drawAsk(){$('sum').textContent=summary(curLog())}
+$('askSel').addEventListener('change',()=>{askPick=$('askSel').value;drawAsk()});
+$('copyBtn').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('sum').textContent);toast('Copied. Paste it into Claude')}catch(e){toast('Copy failed. Press and hold the text to copy')}});
+$('shareBtn').addEventListener('click',()=>{const l=curLog();l?share(l):toast('Pick a saved log to share its CSV')});
+$('dlBtn').addEventListener('click',()=>{const l=curLog();l?download(fname(l),csv(l)):toast('Pick a saved log to download')});
+
+// ---------- truck info ----------
+function drawInfo(){const i=st.info;$('truckDl').innerHTML=[['Vehicle','2008 Dodge Dakota'],['Engine','4.7L V8'],['VIN',i.vin||'Read after connecting'],['Protocol',i.protocol||'Detected after connecting'],['Adapter',i.adapter||'–'],['Battery at the plug',i.battery||'–']].map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}
+$('notes').value=ls.get('dakNotes','');$('notes').addEventListener('input',()=>ls.set('dakNotes',$('notes').value));
+$('vinCopy').addEventListener('click',async()=>{if(!st.info.vin){toast('Connect first to read the VIN');return}try{await navigator.clipboard.writeText(st.info.vin);toast('VIN copied')}catch(e){toast(st.info.vin)}});
+
+// ---------- connect buttons ----------
+$('bleBtn').addEventListener('click',()=>connect(O.BLE));
+$('serBtn').addEventListener('click',()=>connect(O.Serial));
+$('demoBtn').addEventListener('click',()=>connect(O.Demo));
+$('discBtn').addEventListener('click',()=>{if(st.rec)recStop();disconnect();log('Disconnected by you')});
+$('logCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(logLines.join('\n'));toast('Log copied')}catch(e){toast('Copy failed')}});
+if(!navigator.bluetooth)log('This browser has no Bluetooth LE. Use the Chrome app on Android or Chrome on a Mac.');
+if(!navigator.serial)$('serBtn').disabled=true;
+
+// ---------- dialog ----------
+let dlgFn=null;
+function ask(t,p,yes,fn){$('dT').textContent=t;$('dP').textContent=p;$('dYes').textContent=yes;dlgFn=fn;$('dlg').showModal()}
+$('dNo').addEventListener('click',()=>$('dlg').close());
+$('dYes').addEventListener('click',()=>{$('dlg').close();const f=dlgFn;dlgFn=null;f&&f()});
+
+// ---------- views and routing ----------
+const NAV_G=[['dash','Dashboard'],['codes','Codes'],['mon','Monitors'],['sensors','Sensors'],['logs','Logs'],['ask','Ask Claude'],['info','Truck info'],['setup','Connect']];
+const NAV_P=[['dash','Gauges'],['codes','Codes'],['logs','Logs'],['ask','Claude'],['setup','Connect']];
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g)location.hash=g.dataset.go});
+function setView(p){st.phone=p;document.body.classList.toggle('phone',p);$('vP').setAttribute('aria-pressed',p);$('vG').setAttribute('aria-pressed',!p);ls.set('dakView',p?'phone':'garage');route()}
+$('vG').addEventListener('click',()=>setView(false));$('vP').addEventListener('click',()=>setView(true));
+function route(){
+ const list=st.phone?NAV_P:NAV_G;let h=(location.hash||'#dash').slice(1);if(!list.some(n=>n[0]===h))h=st.elm||h!=='dash'?'dash':'dash';
+ if(!list.some(n=>n[0]===h))h='dash';st.cur=h;
+ const n=st.codes?st.codes.stored.length+st.codes.pending.length+st.codes.perm.length:0;
+ $('nav').innerHTML=list.map(x=>`<a href="#${x[0]}"${x[0]===h?' aria-current="page"':''}>${x[1]}${x[0]==='codes'&&n?`<b>${n}</b>`:''}</a>`).join('');
+ document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===h));
+ if(h==='sensors')pick();if(h==='codes')drawCodes();if(h==='mon')drawMon();if(h==='logs')drawLogs();if(h==='info')drawInfo();if(h==='ask')drawLogs().then(drawAsk);
+ liveDraw();
+}
+addEventListener('hashchange',route);
+{const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
+if(!location.hash)location.hash='setup';
+log('Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+}
