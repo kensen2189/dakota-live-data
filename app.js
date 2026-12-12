@@ -397,5 +397,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 16. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 17. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
