@@ -243,11 +243,35 @@ $('vinCopy').addEventListener('click',async()=>{if(!st.info.vin){toast('Connect 
 $('bleBtn').addEventListener('click',()=>connect(O.BLE));
 $('bruteBtn').addEventListener('click',()=>connect(O.BLE,{brute:true}));
 $('serBtn').addEventListener('click',()=>connect(O.Serial));
+// ---------- Innova handshake test (binary protocol seen from RepairSolutions2) ----------
+function innFrame(cmd,data=[]){const f=[0xad,cmd,data.length&255,...data];let s=0;for(const x of f)s+=x;f.push(s&255);return f}
+const hexs2=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join(' ');
+const txt=b=>Array.from(b,x=>x>=32&&x<127?String.fromCharCode(x):'.').join('');
+async function innovaTest(){
+ if(st.busy)return;if(st.tr)await disconnect();primeAlerts();st.busy=true;try{st.wl=await navigator.wakeLock.request('screen')}catch(e){}
+ const tr=new O.BLE();let got=[];
+ try{
+  await tr.open(log,[]);tr.mode='resp';
+  tr.onData=(s,b)=>{got.push(b);log('  ← '+hexs2(b)+'   "'+txt(b)+'"');if((b[0]===0xda||b[0]===0xdd)&&b.length>=5){const n=b[2]|b[3]<<8,d=b.slice(4,4+n);let sum=0;for(let i=0;i<b.length-1;i++)sum+=b[i];log('    Innova reply to 0x'+(b[1]-1&255).toString(16)+(b[0]===0xdd?' (status)':'')+', '+n+' bytes: "'+txt(d).replace(/\.+$/,'')+'"'+((sum&255)===b[b.length-1]?'':' (checksum off)'))}};
+  log('Innova test: sending the same opening RepairSolutions2 sends');
+  let any=0;
+  for(const c of [0xe1,0x40,0x47,0x48]){const f=innFrame(c);got=[];log('  → '+hexs2(f));try{await tr.writeBytes(f)}catch(e){log('  Write failed: '+e.message)}await O.sleep(2500);if(got.length)any++}
+  log('Innova commands answered: '+any+' of 4');
+  log('Now checking if ELM327 commands work after the handshake');
+  const elm=new O.ELM(tr,log);elm.raw=true;let ok=0;
+  for(let i=0;i<3;i++){try{const r=await elm.send('ATI',5000);if(r&&r.join('').trim()){ok++;log('  ATI answer '+(i+1)+': '+r.join(' | '))}else log('  ATI '+(i+1)+': no answer')}catch(e){log('  ATI '+(i+1)+': '+e.message)}}
+  log('ELM327 after handshake: '+ok+' of 3 answered');
+  alertDone(any>0,'Innova test done: '+any+'/4 Innova, '+ok+'/3 ELM. Copy the log for Claude.');
+  st.tr=tr;st.raw=elm;setConn(any?'Linked (Innova mode)':'Linked, but not answering',false);log('Still linked. Test box takes text, or hex like: hex ad e1 00 8e');
+ }catch(e){log('Stopped: '+e.message);toast(e.name==='NotFoundError'?'No device picked':'See the log');try{await tr.close()}catch(x){}setConn('Not connected',false)}
+ st.busy=false;
+}
+$('innBtn').addEventListener('click',innovaTest);
 $('demoBtn').addEventListener('click',()=>connect(O.Demo));
 $('discBtn').addEventListener('click',()=>{if(st.rec)recStop();disconnect();log('Disconnected by you')});
 $('sendBtn').addEventListener('click',async()=>{const e=st.elm||st.raw;if(!e){toast('Connect first');return}const c=$('cmd').value.trim();if(!c)return;
  const was=e.raw;e.raw=true;e.eol=$('eol').value.replace('CR','\r').replace('LF','\n');if(st.tr&&st.tr.modes&&$('wmode').value!=='auto')st.tr.mode=$('wmode').value;
- log('Test: '+c);try{const r=await e.send(c,4000);log('Answer: '+(r.join(' | ')||'(empty)'))}catch(x){log(x.message)}e.raw=was});
+ log('Test: '+c);if(/^hex\s/i.test(c)&&st.tr&&st.tr.writeBytes){const b=c.slice(4).trim().split(/[\s,]+/).map(x=>parseInt(x,16));log('  → '+hexs2(b));try{await st.tr.writeBytes(b)}catch(x){log('  Write failed: '+x.message)}e.raw=was;return}try{const r=await e.send(c,4000);log('Answer: '+(r.join(' | ')||'(empty)'))}catch(x){log(x.message)}e.raw=was});
 $('rawChk').addEventListener('change',()=>{const e=st.elm||st.raw;if(e)e.raw=$('rawChk').checked});
 $('logCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(logLines.join('\n'));toast('Log copied')}catch(e){toast('Copy failed')}});
 if(!navigator.bluetooth)log('This browser has no Bluetooth LE. Use the Chrome app on Android or Chrome on a Mac.');
@@ -277,5 +301,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 9. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 10. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }

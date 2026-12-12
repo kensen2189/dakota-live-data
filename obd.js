@@ -83,6 +83,7 @@ class BLE{
   const r=await Promise.race([w.then(()=>'ok'),sleep(2000).then(()=>'slow')]);
   if(r==='slow'){this.log&&this.log('  The Bluetooth write did not finish (mode '+this.mode+')');if(this.mode==='resp'&&this.tx.properties.writeWithoutResponse){this.mode='fast';this.log&&this.log('  Switching to write mode fast')}}}}
  async reconnect(){this.relinking=true;try{try{this.dev.gatt.disconnect()}catch(e){}await sleep(200);const g=await this.dev.gatt.connect();const sv=await g.getPrimaryService(this.rx.service.uuid);const rx=await sv.getCharacteristic(this.rx.uuid),tx=await sv.getCharacteristic(this.tx.uuid);try{this.rx.removeEventListener('characteristicvaluechanged',this.h)}catch(e){}this.rx=rx;this.tx=tx;await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',this.h)}finally{this.relinking=false}}
+ async writeBytes(b){const u=new Uint8Array(b);return this.mode==='fast'&&this.tx.writeValueWithoutResponse?this.tx.writeValueWithoutResponse(u):this.tx.writeValueWithResponse?this.tx.writeValueWithResponse(u):this.tx.writeValue(u)}
  async rearm(){try{await this.rx.stopNotifications()}catch(e){}await sleep(60);await this.rx.startNotifications()}
  modes(){const m=[];if(this.tx.properties.write)m.push('resp');if(this.tx.properties.writeWithoutResponse)m.push('fast');return m}
  async close(){try{this.dev&&this.dev.gatt.connected&&this.dev.gatt.disconnect()}catch(e){}}
