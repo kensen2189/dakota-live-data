@@ -283,6 +283,17 @@ class INN{
   if(c==='0902')return this.vin?['VIN '+this.vin]:['NO DATA'];
   throw new Error('Innova mode can not send '+c);
  }
+ // Battery voltage measured by the dongle itself at the OBD plug (what RS2's battery and alternator tests use). Answers in about 20 ms.
+ async battV(){const r=await this.cmd(0x3c,[0x02],1500);if(r.type!==0xda||r.d.length<2)throw new Error('No voltage reading');return (r.d[0]|r.d[1]<<8)/1000}
+ // RPM as the dongle measures it (RS2's alternator test uses this). Reply is thousands of RPM x1000.
+ async dongleRpm(){const r=await this.cmd(0x3c,[0x01],1500);if(r.type!==0xda||r.d.length<2)throw new Error('No RPM reading');return (r.d[0]|r.d[1]<<8)}
+ // RS2 "Service Checks": 61 asks for an item, a non-zero answer is then fetched with 62. Read-only.
+ async svc(id){const r=await this.cmd(0x61,[id,0x04],20000);const raw=r.d.map(hx).join(' ');
+  if(r.type===0xdd)return {text:'Not supported',raw};
+  const ref=r.d[0]|r.d[1]<<8;if(!ref)return {text:'N/A on this truck',raw};
+  const g=await this.cmd(0x62,[r.d[0],r.d[1]],10000);const raw2=g.d.map(hx).join(' ');
+  if(g.type===0xdd)return {text:'N/A (refused)',raw:raw+' | '+raw2};
+  return {text:'Answered: '+raw2,raw:raw+' | '+raw2}}
  // Streaming live data: up to 8 PIDs per list, the dongle cycles through them on its own.
  streamStart(pids,cb){this.starting=this._start(pids,cb).finally(()=>{this.starting=null});return this.starting}
  async _start(pids,cb){

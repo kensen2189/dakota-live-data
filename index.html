@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=19">
+<link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
 <header>
@@ -29,7 +29,7 @@
   <div class="side row"><button id="markBtn">Mark this moment</button><button class="pri" data-go="ask">Ask Claude</button></div>
  </div>
  <div class="card saved" id="saved" hidden></div>
- <div class="card batt" id="batt"><div><b>Battery check</b> <span class="sub" id="battTxt">Measures the battery at rest, the voltage dip while cranking, and charging. Do it before you start the engine.</span></div><button id="battBtn">Start battery check</button></div>
+ <div class="card batt"><div><b>Battery, alternator and other tests</b> <span class="sub">Read-only checks you can run with the truck parked.</span></div><button data-go="tests">Open Tests</button></div>
  <div class="card alert" id="alert"></div>
  <div class="p-only">
   <div class="ess" id="ess"></div>
@@ -85,6 +85,17 @@
  </div>
 </section>
 
+<section id="tests">
+ <h2>Tests</h2>
+ <p class="note">Every test here only <b>reads</b>. Nothing is written to the truck, nothing is switched on or off, and nothing is cleared. Park with the parking brake on.</p>
+ <div class="card batt" id="batt"><div><b>Battery check</b> <span class="sub" id="battTxt">Measures the battery at rest, the voltage dip while cranking, and charging. Do it before you start the engine.</span></div><button id="battBtn">Start battery check</button></div>
+ <div class="card batt" id="alt"><div><b>Alternator test</b> <span class="sub" id="altTxt">Engine running, in Park. Checks charging at idle, at 2,000 RPM, and at idle with the headlights and blower on, like RS2's alternator test.</span></div><button id="altBtn">Start alternator test</button></div>
+ <div class="card batt" id="svc"><div><b>Service checks (RS2's)</b> <span class="sub" id="svcTxt">Asks the dongle the same questions RS2's Service Checks screen does: brake life, oil life, oil level, battery, transmission temp, tire pressure. RS2 got N/A for most on this truck.</span></div><button id="svcBtn">Run service checks</button></div>
+ <div class="card batt" id="sweep"><div><b>Experimental: try every sensor number</b> <span class="sub" id="sweepTxt">Asks the engine computer for every standard sensor number (01–A0), including ones it doesn't list, like oil temp (5C) and engine run time. Takes about 2 minutes. Logs every answer.</span></div><button id="sweepBtn">Start sweep</button></div>
+ <h3 style="margin-top:18px">Test log</h3>
+ <pre class="clog" id="tlog"></pre>
+</section>
+
 <section id="info">
  <div class="two">
   <div class="card"><h2>Truck</h2><dl id="truckDl"></dl></div>
@@ -121,6 +132,6 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=19"></script>
-<script src="app.js?v=19"></script>
+<script src="obd.js?v=21"></script>
+<script src="app.js?v=21"></script>
 </body></html>

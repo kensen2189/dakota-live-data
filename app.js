@@ -154,7 +154,8 @@ async function battCheck(){
   const read=[];let last=null;
   const take=v=>{last=v;read.push([Date.now(),v])};
   let stop=async()=>{};
-  if(e.streamStart){await e.streamStart(['42'],(pid,b)=>{if(pid==='42')take((b[0]*256+b[1])/1000)});stop=()=>e.streamStop()}
+  if(e.battV){let on=true;(async()=>{while(on&&!B.cancel){try{take(await e.battV())}catch(x){await O.sleep(200)}await O.sleep(40)}})();stop=async()=>{on=false;await O.sleep(100)}}
+  else if(e.streamStart){await e.streamStart(['42'],(pid,b)=>{if(pid==='42')take((b[0]*256+b[1])/1000)});stop=()=>e.streamStop()}
   else{let on=true;(async()=>{while(on&&!B.cancel){try{const v=O.mode01(await e.send('0142',2000),K('volt'));if(v!=null)take(v)}catch(x){}}})();stop=async()=>{on=false}}
   // 1) resting voltage, 8 seconds
   const t0=Date.now();while(Date.now()-t0<8000&&!B.cancel){say(`Key On, engine OFF. Measuring the battery at rest… ${Math.ceil((8000-(Date.now()-t0))/1000)}s <b>${last?last.toFixed(2)+' V':''}</b>`);await O.sleep(250)}
@@ -184,8 +185,71 @@ function battWords(r){const o=[];
  if(r.charge!=null)o.push(r.charge>=13.8&&r.charge<=14.8?'Charging: normal':'Charging: outside 13.8–14.8 V');
  return o.join(' · ')}
 function drawBatt(){const r=st.batt||ls.get('dakBatt',[]).slice(-1)[0];if(!r)return;
- $('battTxt').innerHTML=`Last check ${loc(r.at)}<div class="res"><div>At rest<br><b>${r.rest!=null?r.rest.toFixed(2):'–'} V</b></div><div>Cranking low<br><b>${r.crank!=null?r.crank.toFixed(2):'–'} V</b></div><div>Charging<br><b>${r.charge!=null?r.charge.toFixed(2):'–'} V</b></div></div><div class="sub" style="margin-top:6px">${battWords(r)}. Do it again on a cold morning or after the truck sits a few days.</div>`}
-$('battBtn').addEventListener('click',battCheck);setTimeout(drawBatt,0);
+ $('battTxt').innerHTML=`Last check ${loc(r.at)}<div class="res"><div>At rest<br><b>${r.rest!=null?r.rest.toFixed(2):'–'} V</b></div><div>Cranking low<br><b>${r.crank!=null?r.crank.toFixed(2):'–'} V</b></div><div>Charging<br><b>${r.charge!=null?r.charge.toFixed(2):'–'} V</b></div></div><div class="sub" style="margin-top:6px">${battWords(r)}. ${r.samples>100?'Measured right at the plug, about 15 times a second.':''} Do it again on a cold morning or after the truck sits a few days.</div>`}
+$('battBtn').addEventListener('click',battCheck);
+// ---------- tests (read-only) ----------
+const tl=t=>{const e=$('tlog');e.textContent+=`${new Date().toLocaleTimeString()}  ${t}\n`;e.scrollTop=e.scrollHeight;log('Test: '+t)};
+let altRun=null;
+async function altTest(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(!e.battV){toast('This test needs the Maddox in Innova mode');return}
+ if(altRun){altRun.cancel=true;return}
+ const R=altRun={cancel:false},btn=$('altBtn'),say=t=>{$('altTxt').innerHTML=t};btn.textContent='Cancel';$('alt').classList.add('on');
+ const res={};
+ try{await job(async()=>{
+  const rpm=async()=>{try{return await e.dongleRpm()}catch(x){return st.vals.rpm||null}};
+  const phase=async(ms,label,need)=>{const v=[];let t=0,last=performance.now();
+   while(t<ms&&!R.cancel){const r=await rpm(),volt=await e.battV().catch(()=>null);const now=performance.now();
+    const ok=need?need(r):true;if(ok){t+=now-last;if(volt)v.push(volt)}last=now;
+    say(`${label(ok)} <b>${Math.ceil((ms-t)/1000)}s</b> · ${volt?volt.toFixed(2)+' V':'–'} · ${r?Math.round(r)+' rpm':'– rpm'}`);await O.sleep(150)}
+   return v.length?v.reduce((x,y)=>x+y,0)/v.length:null};
+  const r0=await rpm();if(!(r0>400)){say('<b style="color:var(--red)">Start the engine first</b>, then tap Start alternator test again.');R.cancel=true;return}
+  res.idle=await phase(10000,()=>'Idle, no extra load. Measuring…');
+  if(R.cancel)return;
+  res.high=await phase(15000,ok=>ok?'Holding about 2,000 RPM. Keep it there…':'<b style="color:var(--red)">Press the gas to about 2,000 RPM and hold.</b> Paused until you do.',r=>r>1800);
+  if(R.cancel)return;
+  res.load=await phase(10000,ok=>ok?'Back at idle with load. Measuring…':'<b style="color:var(--red)">Let it idle, then turn ON the headlights and the blower on high.</b>',r=>r<1200);
+ })}catch(x){tl('Alternator test: '+x.message)}
+ altRun=null;btn.textContent='Start alternator test';$('alt').classList.remove('on');
+ if(R.cancel&&res.load==null){if(!$('altTxt').innerHTML.includes('Start the engine'))say('Alternator test cancelled.');return}
+ const f=v=>v!=null?v.toFixed(2)+' V':'–',ok=v=>v!=null&&v>=13.8&&v<=14.8;
+ const drop=res.idle!=null&&res.load!=null?res.idle-res.load:null;
+ const verdict=[ok(res.idle)&&ok(res.high)?'Charging is normal':(res.high!=null&&res.high<13.5)?'Charging is low at 2,000 RPM. Check the alternator, belt and battery cables':(res.high>14.8||res.idle>14.8)?'Charging is high (over 14.8 V). The voltage regulator may be faulty':'Borderline. Run it again warm',
+  drop!=null?(drop>0.5?`Voltage drops ${drop.toFixed(2)} V with lights and blower on. The alternator struggles under load`:'Holds up under load'):''].filter(Boolean).join('. ');
+ say(`<div class="res"><div>Idle<br><b>${f(res.idle)}</b></div><div>2,000 RPM<br><b>${f(res.high)}</b></div><div>Idle + load<br><b>${f(res.load)}</b></div></div><div class="sub" style="margin-top:6px">${verdict}.</div>`);
+ tl(`Alternator test: idle ${f(res.idle)}, 2000 rpm ${f(res.high)}, idle+load ${f(res.load)}. ${verdict}`);
+ const h=ls.get('dakAlt',[]);h.push({at:Date.now(),...res});ls.set('dakAlt',h.slice(-20));
+}
+$('altBtn').addEventListener('click',altTest);
+async function svcChecks(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(!e.svc){toast('This needs the Maddox in Innova mode');return}
+ $('svcBtn').disabled=true;const out=[];
+ try{await job(async()=>{
+  for(const [name,id] of [['Brake life',0x19],['Oil life',0x1d],['Oil level',0x37],['Transmission fluid temp',0x2b],['Tire pressure',0x2f]]){
+   $('svcTxt').textContent='Asking: '+name+'…';
+   const r=await e.svc(id);out.push([name,r]);tl(`${name}: ${r.text} (raw ${r.raw})`)}
+  try{const v=await e.battV();out.push(['Battery voltage',{text:v.toFixed(2)+' V'}]);tl('Battery voltage: '+v.toFixed(2)+' V')}catch(x){}
+ })}catch(x){tl('Service checks: '+x.message)}
+ $('svcBtn').disabled=false;
+ $('svcTxt').innerHTML='<div class="res" style="grid-template-columns:1fr 1fr">'+out.map(([n,r])=>`<div>${esc(n)}<br><b>${esc(r.text)}</b></div>`).join('')+'</div>';
+}
+$('svcBtn').addEventListener('click',svcChecks);
+let sweepRun=null;
+async function pidSweep(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(sweepRun){sweepRun.cancel=true;return}
+ const R=sweepRun={cancel:false};$('sweepBtn').textContent='Stop sweep';const found=[];
+ try{for(let p=1;p<=0xA0&&!R.cancel;p++){
+  if([0x20,0x40,0x60,0x80,0xA0].includes(p))continue;
+  const pid=hx2(p);$('sweepTxt').textContent=`Asking sensor ${pid} of A0… ${found.length} answered so far`;
+  await job(async()=>{try{const r=await e.send('01'+pid,2500);const l=(r[0]||'').replace(/\s/g,'');if(l.startsWith('41'+pid)&&l.length>4){const known=O.BY_PID[pid];found.push(pid);tl(`Sensor ${pid}${known?' ('+known.label+')':' (not in this page yet)'}: raw ${l.slice(4)}${known&&l.length>=4+known.bytes*2?' = '+known.dec(...l.slice(4).match(/../g).map(x=>parseInt(x,16)))+' '+known.unit:''}`)}}catch(x){}})}}
+ catch(x){tl('Sweep: '+x.message)}
+ sweepRun=null;$('sweepBtn').textContent='Start sweep';
+ $('sweepTxt').textContent=`Done. ${found.length} sensor numbers answered: ${found.join(' ')}. Details are in the test log below.`;tl('Sweep finished: '+found.join(' '));
+}
+const hx2=n=>n.toString(16).toUpperCase().padStart(2,'0');
+$('sweepBtn').addEventListener('click',pidSweep);setTimeout(drawBatt,0);
 function recKeys(){return O.PIDS.filter(p=>!st.sup||st.sup.has(p.pid)).map(p=>p.key)}
 function showSaved(r){const s=$('saved');s.hidden=false;
  const n=ls.get('dakRecCount',0)+1;ls.set('dakRecCount',n);const askOdo=n%3===1;
@@ -428,8 +492,8 @@ $('dNo').addEventListener('click',()=>$('dlg').close());
 $('dYes').addEventListener('click',()=>{$('dlg').close();const f=dlgFn;dlgFn=null;f&&f()});
 
 // ---------- views and routing ----------
-const NAV_G=[['dash','Dashboard'],['codes','Codes'],['mon','Monitors'],['sensors','Sensors'],['logs','Logs'],['ask','Ask Claude'],['info','Truck info'],['setup','Connect']];
-const NAV_P=[['dash','Gauges'],['codes','Codes'],['logs','Logs'],['ask','Claude'],['setup','Connect']];
+const NAV_G=[['dash','Dashboard'],['codes','Codes'],['mon','Monitors'],['tests','Tests'],['sensors','Sensors'],['logs','Logs'],['ask','Ask Claude'],['info','Truck info'],['setup','Connect']];
+const NAV_P=[['dash','Gauges'],['codes','Codes'],['tests','Tests'],['logs','Logs'],['ask','Claude'],['setup','Connect']];
 document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g)location.hash=g.dataset.go});
 function setView(p){st.phone=p;document.body.classList.toggle('phone',p);$('vP').setAttribute('aria-pressed',p);$('vG').setAttribute('aria-pressed',!p);ls.set('dakView',p?'phone':'garage');route()}
 $('vG').addEventListener('click',()=>setView(false));$('vP').addEventListener('click',()=>setView(true));
@@ -445,5 +509,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 19. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 21. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
