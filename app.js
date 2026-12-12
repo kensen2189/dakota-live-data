@@ -42,7 +42,18 @@ async function connect(T,opt={}){
  try{
   await tr.open(log,(($('uuid').value||'').trim()?[$('uuid').value.trim().toLowerCase()]:[]));
   tr.onClose=()=>{if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
-  const elm=new O.ELM(tr,log);linked={tr,elm};st.cur_elm=elm;
+  let elm=null;
+  if(T===O.BLE&&!opt.brute&&!opt.elm){
+   const inn=new O.INN(tr,log);inn.raw=$('rawChk').checked;
+   try{const r=await inn.init();elm=inn;linked={tr,elm};st.cur_elm=elm;
+    st.tr=tr;st.elm=inn;st.sup=r.sup;st.demo=false;Object.assign(st.info,r.info);
+    setConn('Connected · Innova mode',true);ls.set('dakInfo',st.info);
+    alertDone(true,'Connected in Innova mode. Live data is running.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
+    st.busy=false;route();
+    (async()=>{await readMonitors();await readCodes(true)})();return;
+   }catch(e){if(elm){throw e}log('Innova mode did not answer ('+e.message+'). Trying the ELM327 way.');}
+  }
+  elm=new O.ELM(tr,log);linked={tr,elm};st.cur_elm=elm;
   if(opt.brute){const w=await elm.brute();if(!w)throw new Error('No working way found');}
   else if(T===O.BLE){const saved=ls.get('dakStrat',null);if(saved){log('Using the method that worked before: write '+saved.mode+(saved.chunk==='byte'?', one byte at a time':'')+(saved.gap?', pause '+saved.gap+' ms':'')+(saved.rearm?', re-arm':'')+(saved.relink?', fresh link':''));elm.apply(saved)}}
   const {sup,info}=await elm.init();elm.raw=$('rawChk').checked;
@@ -50,7 +61,7 @@ async function connect(T,opt={}){
   Object.assign(st.info,info);
   setConn((st.demo?'Demo truck':'Connected')+' · '+(info.protocol||'OBD2'),true);
   await readMonitors();
-  try{const v=O.vin(await elm.send('0902',5000));if(v.length>=11){st.info.vin=v;log('VIN read')}}catch(e){log('VIN: '+e.message)}
+  if(elm.kind==='innova'){st.info.vin=elm.vin}else try{const v=O.vin(await elm.send('0902',5000));if(v.length>=11){st.info.vin=v;log('VIN read')}}catch(e){log('VIN: '+e.message)}
   if(!st.demo)ls.set('dakInfo',st.info);
   await readCodes(true);
   if(opt.brute)alertDone(true,'Connected! The Maddox is talking.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
@@ -63,8 +74,32 @@ async function disconnect(){st.polling=false;if(st.cur_elm)st.cur_elm.stopped=tr
 function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on)}
 
 // ---------- live polling ----------
+async function pollInn(){
+ const e=st.elm;let n=0,t0=performance.now(),lastRec=0;
+ const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;st.vals[p.key]=v;
+  if(typeof v==='number'){const h=st.hist[p.key]=st.hist[p.key]||[];h.push(v);if(h.length>160)h.shift()}n++};
+ while(st.polling&&st.elm===e){
+  if(st.pause){await e.streamStop();await st.pause;continue}
+  const pids=active().map(k=>K(k).pid);if(!pids.length){await e.streamStop();await O.sleep(400);continue}
+  const groups=[];for(let i=0;i<pids.length;i+=8)groups.push(pids.slice(i,i+8));
+  for(const g of groups){
+   if(!st.polling||st.elm!==e||st.pause)break;
+   try{await e.streamStart(g,cb)}catch(x){log('Live data: '+x.message);await O.sleep(1500);continue}
+   const sig=pids.join(),end=performance.now()+(groups.length>1?Math.max(6000,g.length*900):1e9);
+   while(st.polling&&st.elm===e&&!st.pause&&performance.now()<end&&active().map(k=>K(k).pid).join()===sig){
+    await O.sleep(250);const now=performance.now();
+    if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
+    if(st.rec&&now-lastRec>=1000){recRow();lastRec=now}
+   }
+   if(groups.length>1||active().map(k=>K(k).pid).join()!==sig)await e.streamStop();
+  }
+ }
+ try{await e.streamStop()}catch(x){}
+}
 async function poll(){
- if(st.polling)return;st.polling=true;let n=0,t0=performance.now(),fails=0;
+ if(st.polling)return;
+ if(st.elm&&st.elm.kind==='innova'){st.polling=true;try{await pollInn()}finally{st.polling=false}return}
+ st.polling=true;let n=0,t0=performance.now(),fails=0;
  while(st.polling&&st.elm){
   const keys=active();if(!keys.length){await O.sleep(400);continue}
   for(const k of keys){
@@ -80,7 +115,7 @@ async function poll(){
  st.polling=false;
 }
 // Run a one-off job (codes, monitors) between live reads.
-async function job(fn){let done;st.pause=new Promise(r=>done=r);try{return await fn()}finally{st.pause=null;done()}}
+async function job(fn){let done;st.pause=new Promise(r=>done=r);try{if(st.elm&&st.elm.streamStop)await st.elm.streamStop();return await fn()}finally{st.pause=null;done()}}
 
 // ---------- recording ----------
 let wake=null;
@@ -131,15 +166,34 @@ function glance(){
 function alertCard(){
  const a=$('alert');
  if(!st.elm){a.innerHTML=`<div><b>Not connected.</b> <span class="sub">Plug in the dongle, key On, then connect.</span></div><button data-go="setup">Connect</button>`;return}
- const c=st.codes,n=c?c.stored.length+c.pending.length+c.perm.length:0;
- a.innerHTML=`<div><b>${c?(n?n+' engine code'+(n>1?'s':''):'No engine codes'):'Codes not read yet'}.</b> <span class="sub">${st.mon?(st.mon.mil?'Check engine light ON · ':'Check engine light off · ')+(st.mon.list.every(m=>m.status!=='Not ready')?'emissions ready':'some monitors not ready'):''}</span></div><button data-go="codes">Review codes</button>`;
+ const c=st.codes,n=c?(c.items?c.items.length:c.stored.length+c.pending.length+c.perm.length):0,what=c&&c.items?'code':'engine code';
+ a.innerHTML=`<div><b>${c?(n?n+' '+what+(n>1?'s':'')+(c.items?' in '+new Set(c.items.map(i=>i.mod)).size+' module'+(new Set(c.items.map(i=>i.mod)).size>1?'s':''):''):'No '+what+'s'):'Codes not read yet'}.</b> <span class="sub">${st.mon?(st.mon.mil?'Check engine light ON · ':'Check engine light off · ')+(st.mon.list.every(m=>m.status!=='Not ready')?'emissions ready':'some monitors not ready'):''}</span></div><button data-go="codes">Review codes</button>`;
 }
 function liveDraw(){drawRec();if(st.cur!=='dash')return;alertCard();if(st.phone)ess();else{groups();mult();glance()}}
 setInterval(liveDraw,600);
 
 // ---------- codes ----------
+async function readCodesInn(quiet){
+ const e=st.elm;const items=[],mods=[];let n=0;
+ await job(async()=>{
+  log('Scanning every module the dongle knows (takes 1 to 2 minutes)…');
+  let list;try{list=await e.modules()}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
+  for(const m of list){n++;const name=O.modName(m.id);$('codeWhen').textContent=`Scanning ${n} of ${list.length}: ${name}…`;
+   try{const r=await e.moduleCodes(m);
+    if(!r.ok){log(`  ${name}: no answer (may not be on this truck)`);continue}
+    mods.push({...m,name,codes:r.codes});
+    log(`  ${name}: ${r.codes.length?r.codes.map(c=>c.d+(c.active?' active':' stored')).join(', '):'no codes'}`);
+    for(const c of r.codes)items.push({d:c.d,cls:c.active?'active':'stored',lab:c.active?'Active':'Stored',mod:name})}
+   catch(x){log(`  ${name}: ${x.message}`)}}
+ });
+ st.innMods=mods;
+ st.codes={stored:items.filter(i=>/PCM/.test(i.mod)).map(i=>i.d),pending:[],perm:[],items,at:Date.now()};st.ff=null;
+ log(`Codes: ${items.length} found in ${mods.length} modules that answered`);
+ if(!quiet)toast('Codes read');drawCodes();route();
+}
 async function readCodes(quiet){
  if(!st.elm){toast('Connect first');return}
+ if(st.elm.kind==='innova')return readCodesInn(quiet);
  const can=st.elm.can;
  await job(async()=>{
   const g=async(c,h)=>{try{return O.dtcs(await st.elm.send(c,5000),h,can)}catch(e){log(c+': '+e.message);return[]}};
@@ -157,8 +211,8 @@ function drawCodes(){
  const c=st.codes;
  if(!c){$('codeList').innerHTML='';return}
  $('codeWhen').textContent='Read at '+new Date(c.at).toLocaleTimeString()+(st.demo?' from the demo truck':'');
- const all=[...c.stored.map(d=>[d,'active','Stored']),...c.pending.map(d=>[d,'pending','Pending']),...c.perm.map(d=>[d,'stored','Permanent'])];
- $('codeList').innerHTML=all.length?all.map(([d,cls,lab])=>{const t=O.DTC_TXT[d];return `<details class="code"><summary><span class="cid">${esc(d)}</span><span><b>${t?esc(t):esc(O.DTC_AREA(d))+' code'}</b><div class="sub">${esc(O.DTC_AREA(d))}</div></span><span class="tag ${cls}">${lab}</span></summary><div class="cbody"><div><h4>What the status means</h4><p>${lab==='Stored'?'Confirmed fault. Usually turns on the check engine light.':lab==='Pending'?'Seen once. It becomes Stored if it happens again on another drive.':'Can only be erased by the truck itself after it passes the self-test.'}</p></div><div><h4>Next step</h4><p>${t?'':'No built-in note for this exact code yet. '}Ask Claude for likely causes and what to check on a 4.7L.</p><button data-ask="${esc(d)}|${lab}" style="margin-top:8px">Copy question for Claude</button></div></div></details>`}).join(''):`<div class="card"><b class="ok">No engine codes.</b> <span class="sub">Stored, pending and permanent all empty.</span></div>`;
+ const all=c.items?c.items.map(i=>[i.d,i.cls,i.lab,i.mod]):[...c.stored.map(d=>[d,'active','Stored']),...c.pending.map(d=>[d,'pending','Pending']),...c.perm.map(d=>[d,'stored','Permanent'])];
+ $('codeList').innerHTML=all.length?all.map(([d,cls,lab,mod])=>{const t=O.DTC_TXT[d];return `<details class="code"><summary><span class="cid">${esc(d)}</span><span><b>${t?esc(t):esc(O.DTC_AREA(d))+' code'}</b><div class="sub">${esc(mod||O.DTC_AREA(d))}</div></span><span class="tag ${cls}">${lab}</span></summary><div class="cbody"><div><h4>What the status means</h4><p>${lab==='Active'?'The fault is happening right now.':mod&&lab==='Stored'?'Seen before, not happening right now.':lab==='Stored'?'Confirmed fault. Usually turns on the check engine light.':lab==='Pending'?'Seen once. It becomes Stored if it happens again on another drive.':'Can only be erased by the truck itself after it passes the self-test.'}</p></div><div><h4>Next step</h4><p>${t?'':'No built-in note for this exact code yet. '}Ask Claude for likely causes and what to check on a 4.7L.</p><button data-ask="${esc(d)}|${lab}" style="margin-top:8px">Copy question for Claude</button></div></div></details>`}).join(''):`<div class="card"><b class="ok">No codes.</b> <span class="sub">${c.items?'No module reported a code.':'Stored, pending and permanent all empty.'}</span></div>`;
  $('ff').innerHTML=st.ff&&Object.keys(st.ff).length?`<dl>${Object.entries(st.ff).map(([k,v])=>`<dt>${K(k).label}</dt><dd>${esc(fmt(k,v))} ${K(k).unit}</dd>`).join('')}</dl>`:(c.stored.length?'The truck sent no freeze frame.':'None, because there are no stored engine codes.');
 }
 function drawMon(){
@@ -171,6 +225,10 @@ $('codeList').addEventListener('click',async e=>{const b=e.target.closest('[data
  try{await navigator.clipboard.writeText(q);toast('Copied. Paste it into Claude')}catch(x){toast('Copy failed')}});
 $('readBtn').addEventListener('click',()=>readCodes(false));
 $('clrBtn').addEventListener('click',()=>{if(!st.elm){toast('Connect first');return}
+ if(st.elm.kind==='innova'){const ms=(st.innMods||[]).filter(m=>m.codes.length);if(!ms.length){toast('Read codes first. Nothing to erase.');return}
+  ask('Erase codes in '+ms.length+' module'+(ms.length>1?'s':'')+'?',ms.map(m=>m.name+': '+m.codes.map(c=>c.d).join(', ')).join(' · ')+'. Active faults come right back. Erasing engine codes resets the emissions monitors. Key On, engine off is best.','Erase codes',async()=>{
+   await job(async()=>{for(const m of ms){try{const ok=await st.elm.moduleErase(m);log(`Erase ${m.name}: ${ok?'done':'refused'}`)}catch(x){log(`Erase ${m.name}: ${x.message}`)}}});
+   await readCodes(true);toast('Erase finished. See the code list.')});return}
  ask('Clear all engine codes?','This turns off the check engine light and erases freeze frame data. The emissions monitors reset too, so the truck would fail a smog check until it has been driven for a few days. Engine off, key On is best.','Clear codes',async()=>{await job(async()=>{try{const r=await st.elm.send('04',5000);log('Clear → '+r.join(' '))}catch(e){log('Clear: '+e.message)}});await readCodes(true);toast('Codes cleared')})});
 
 // ---------- sensors ----------
@@ -202,7 +260,7 @@ function summary(l){
   if(l.marks&&l.marks.length){lines.push('');lines.push('Marked moments: '+l.marks.map(m=>`${m.note} at ${dur(m.t-l.start)} in`).join('; '))}}
  else{lines.push('Live readings right now'+(st.demo?' · DEMO DATA':''));lines.push('');active().forEach(k=>lines.push(pad(K(k).label,30)+fmt(k,st.vals[k])+' '+K(k).unit))}
  const c=(l&&l.codes)||st.codes,m=(l&&l.mon)||st.mon;
- lines.push('');lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
+ lines.push('');if(c&&c.items)lines.push('All-module scan: '+(c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()+' ('+i.mod+')').join(', '):'no codes in any module'));lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
  if(m)lines.push('Check engine light: '+(m.mil?'ON':'off')+' · Monitors not ready: '+(m.list.filter(x=>x.status==='Not ready').map(x=>x.name).join(', ')||'none'));
  const notes=ls.get('dakNotes','');if(notes)lines.push('','My notes: '+notes);
  lines.push('','Question: anything here look off for this engine?');
@@ -292,7 +350,7 @@ $('vG').addEventListener('click',()=>setView(false));$('vP').addEventListener('c
 function route(){
  const list=st.phone?NAV_P:NAV_G;let h=(location.hash||'#dash').slice(1);if(!list.some(n=>n[0]===h))h=st.elm||h!=='dash'?'dash':'dash';
  if(!list.some(n=>n[0]===h))h='dash';st.cur=h;
- const n=st.codes?st.codes.stored.length+st.codes.pending.length+st.codes.perm.length:0;
+ const n=st.codes?(st.codes.items?st.codes.items.length:st.codes.stored.length+st.codes.pending.length+st.codes.perm.length):0;
  $('nav').innerHTML=list.map(x=>`<a href="#${x[0]}"${x[0]===h?' aria-current="page"':''}>${x[1]}${x[0]==='codes'&&n?`<b>${n}</b>`:''}</a>`).join('');
  document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===h));
  if(h==='sensors')pick();if(h==='codes')drawCodes();if(h==='mon')drawMon();if(h==='logs')drawLogs();if(h==='info')drawInfo();if(h==='ask')drawLogs().then(drawAsk);
@@ -301,5 +359,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 10. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 11. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }

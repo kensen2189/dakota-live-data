@@ -205,6 +205,114 @@ class ELM{
   return {sup,info};
  }
 }
+// ---------- Innova private protocol (what RepairSolutions2 speaks to the Maddox/Innova dongle) ----------
+// Learned from Bluetooth captures of RepairSolutions2, Dec 2026.
+// Request frame: AD <cmd> <len> <data...> <sum8>.  Reply frame: DA|DD <cmd+1> <len lo> <len hi> <data...> <sum8>.
+// DA = data reply, DD = status reply (C1 00 = OK, C2 xx = refused). DD C3 frames are "still working" keep-alives.
+const MODS={'1':'Engine computer (PCM)','3':'ABS brakes','4':'Airbags (ORC)','17':'Wireless control / tire pressure (WCM)','9':'Instrument cluster (CCN)','339':'Front control module (FCM)','8':'Audio amplifier (AMP)','49':'Overhead module (EOM)','11':'Hands-free module (HFM)','178':'Radio','306':'Central gateway'};
+const modName=(id)=>MODS[String(id)]||('Module 0x'+id.toString(16).toUpperCase());
+class INN{
+ constructor(t,log){this.t=t;this.log=log;this.kind='innova';this.raw=false;this.can=true;this.rx=[];this.need=0;this.w=null;this.q=Promise.resolve();this.onStream=null;this.vin='';this.fw='';
+  t.mode='resp';
+  t.onData=(s,b)=>this.feed(b)}
+ feed(b){
+  for(const x of b)this.rx.push(x);
+  while(this.rx.length){
+   const s=this.rx.findIndex(x=>x===0xda||x===0xdd);if(s<0){this.rx=[];return}if(s>0)this.rx.splice(0,s);
+   if(this.rx.length<5)return;const n=this.rx[2]|this.rx[3]<<8,tot=n+5;
+   if(n>3000||(this.rx[1]===undefined)){this.rx.shift();continue}
+   if(this.rx.length<tot)return;
+   let sum=0;for(let i=0;i<tot-1;i++)sum+=this.rx[i];
+   if((sum&255)!==this.rx[tot-1]){this.bad=(this.bad||0)+1;if(this.raw)this.log('  Innova: checksum off, resyncing');this.rx.shift();continue}
+   this.frame(this.rx.splice(0,tot));
+  }
+ }
+ frame(f){
+  const type=f[0],cmd=f[1],d=f.slice(4,f.length-1);
+  if(this.raw)this.log('  ← '+(type===0xda?'DA':'DD')+' '+hx(cmd)+' ['+d.length+'] '+d.slice(0,24).map(hx).join(' ')+(d.length>24?' …':''));
+  if(type===0xdd&&cmd===0xc3)return; // keep-alive while the dongle works
+  if(this.w&&this.w.want===cmd){const w=this.w;this.w=null;clearTimeout(w.to);w.ok({type,d});return}
+  if(cmd===0x46&&type===0xda&&this.onStream){this.onStream(d);return}
+ }
+ // Send one command and wait for the reply to it (reply cmd = cmd+1).
+ cmd(c,data=[],ms=4000,want){
+  const p=this.q.then(()=>new Promise((ok,bad)=>{
+   const f=[0xad,c,data.length&255,...data];let s=0;for(const x of f)s+=x;f.push(s&255);
+   const to=setTimeout(()=>{this.w=null;bad(new Error('No Innova answer to '+hx(c)))},ms);
+   this.w={want:want===undefined?(c+1)&255:want,ok,to};
+   if(this.raw)this.log('  → AD '+f.slice(1).map(hx).join(' '));
+   this.t.writeBytes(f).catch(e=>{clearTimeout(to);this.w=null;bad(e)});
+  }));
+  this.q=p.catch(()=>{});return p;
+ }
+ okStatus(r){return r.type===0xda||(r.d[0]===0xc1)}
+ // Handshake RepairSolutions2 does after connecting.
+ async init(){
+  const L=this.log,info={};
+  L('Innova mode: saying hello the way RepairSolutions2 does');
+  const v=await this.cmd(0xe1,[],5000);const tx=v.d.map(x=>x>=32&&x<127?String.fromCharCode(x):' ').join('').trim().split(/\s+/);
+  this.fw=tx.join(' / ');info.adapter='Innova protocol, firmware '+this.fw;L('Dongle firmware: '+this.fw);
+  try{await this.cmd(0x47,[],4000)}catch(e){L('  0x47: '+e.message)}
+  try{await this.cmd(0x48,[],12000)}catch(e){L('  0x48: '+e.message+' (continuing)')}
+  try{const r=await this.cmd(0x40,[],6000);this.vin=r.d.map(x=>String.fromCharCode(x)).join('').replace(/[^A-Z0-9]/g,'');if(this.vin.length>=11){info.vin=this.vin;L('VIN read')}}catch(e){L('VIN: '+e.message)}
+  // Ask which engine sensors (mode 01 PIDs) the truck supports.
+  const sup=new Set();
+  try{const r=await this.cmd(0x41,[],8000);if(r.type===0xda){for(const p of r.d)sup.add(hex(p,1))}}catch(e){L('Sensor list: '+e.message)}
+  if(!sup.size){L('No sensor list from the dongle; trying a single read');}
+  info.protocol='Innova (dongle handles the truck)';
+  L('The truck offers '+[...sup].filter(p=>BY_PID[p]).length+' of the sensors this page knows');
+  return {sup:sup.size?sup:null,info};
+ }
+ // One mode 01 reading. Returns ELM-style lines so the rest of the page works unchanged.
+ async send(c,ms=4000){
+  c=c.replace(/\s/g,'').toUpperCase();
+  if(/^01[0-9A-F]{2}$/.test(c)){
+   const pid=parseInt(c.slice(2),16);
+   await this.cmd(0x43,[],ms);
+   await this.cmd(0x42,[0x32,0x00,0x01,pid],ms);
+   const r=await this.cmd(0x45,[],ms,0x46);
+   try{await this.cmd(0x43,[],ms)}catch(e){}
+   if(r.type!==0xda||r.d.length<2)return['NO DATA'];
+   return ['41'+hex(r.d[1],1)+r.d.slice(2).map(x=>hex(x,1)).join('')];
+  }
+  if(c==='0902')return this.vin?['VIN '+this.vin]:['NO DATA'];
+  throw new Error('Innova mode can not send '+c);
+ }
+ // Streaming live data: up to 8 PIDs per list, the dongle cycles through them on its own.
+ streamStart(pids,cb){this.starting=this._start(pids,cb).finally(()=>{this.starting=null});return this.starting}
+ async _start(pids,cb){
+  await this._stop();
+  this.onStream=d=>{if(d.length>=2)cb(hex(d[1],1),d.slice(2))};
+  await this.cmd(0x43,[],4000);
+  const r=await this.cmd(0x42,[0x64,0x00,0x01,...pids.slice(0,8).map(p=>parseInt(p,16))],4000);
+  if(!this.okStatus(r))throw new Error('Dongle refused the sensor list');
+  await this.cmd(0x46,[0x01],4000,0x47);this.streaming=true;
+ }
+ async streamStop(){if(this.starting){try{await this.starting}catch(e){}}return this._stop()}
+ async _stop(){if(!this.streaming)return;this.streaming=false;try{await this.cmd(0x46,[0x00],4000,0x47)}catch(e){}this.onStream=null;try{await this.cmd(0x43,[],4000)}catch(e){}}
+ // Module scan, the same requests RepairSolutions2 makes for an all-systems scan.
+ async fn(sub,args,ms){const body=[0x04,0,0,0,sub===0x64?0x64:0x65,0,0,0,...args];return this.cmd(0x80,body,ms)}
+ async modules(){
+  await this.cmd(0x80,[0x04,0,0,0,0x64,0,0,0,0,0x01,0,0,0,0,0,0],15000);
+  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x03,0x00],15000);
+  const d=r.d,out=[];if(d[4]!==0xaa)throw new Error('Module list refused');
+  let i=6;const nsys=d[5];
+  for(let s=0;s<nsys&&i<d.length;s++){const sys=d[i]|d[i+1]<<8,n=d[i+2];i+=3;for(let k=0;k<n;k++){out.push({sys,id:d[i]|d[i+1]<<8});i+=2}}
+  return out;
+ }
+ async moduleCodes(m){
+  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x05,m.sys&255,m.sys>>8,m.id&255,m.id>>8],25000);
+  const d=r.d;if(d[0]===0x02||d[4]!==0xaa)return {ok:false,codes:[]};
+  const n=d[17],sz=(d[18]||2)+1,codes=[];
+  for(let k=0;k<n;k++){const o=19+k*sz,a=d[o],b=d[o+1],st=d[o+sz-1];if(a===undefined)break;const code='PCBU'[a>>6]+((a>>4)&3)+hex(a&15,0).slice(-1)+hex(b,1);codes.push({d:code,active:!!(st&0x40),status:st})}
+  return {ok:true,codes};
+ }
+ async moduleErase(m){
+  const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x06,m.sys&255,m.sys>>8,m.id&255,m.id>>8],25000);
+  return r.d[4]===0xaa;
+ }
+}
+const hx=x=>x.toString(16).padStart(2,'0');
 const PROTOCOLS={1:'SAE J1850 PWM',2:'SAE J1850 VPW',3:'ISO 9141-2',4:'ISO 14230 KWP (5 baud)',5:'ISO 14230 KWP (fast)',6:'CAN 11-bit 500k',7:'CAN 29-bit 500k',8:'CAN 11-bit 250k',9:'CAN 29-bit 250k'};
 
 // ---------- parsing ----------
@@ -275,12 +383,12 @@ Object.assign(DTC_TXT,{
  P1391:'Intermittent loss of cam or crank sensor signal (Chrysler)',P1398:'Misfire learning at its limit, check crank sensor (Chrysler)',P1494:'EVAP leak detection pump switch or mechanical fault (Chrysler)',P1495:'EVAP leak detection pump solenoid circuit (Chrysler)',P1496:'5-volt sensor supply too low (Chrysler)',P1521:'Wrong engine oil viscosity detected (Chrysler)',
  P1594:'Charging system voltage too high (Chrysler)',P1682:'Charging system voltage too low (Chrysler)',P1687:'No message from the instrument cluster (Chrysler)',P1693:'Another module has a code stored (Chrysler, check all modules)',P1696:'Engine computer memory write denied (Chrysler)',P1698:'No messages from the transmission computer (Chrysler)',
  P1756:'Transmission governor pressure not reaching target (Chrysler)',P1762:'Transmission governor pressure sensor offset (Chrysler)',P1763:'Transmission governor pressure sensor voltage high (Chrysler)',P1764:'Transmission governor pressure sensor voltage low (Chrysler)',P1765:'Transmission 12-volt supply relay circuit (Chrysler)',P1899:'Park/neutral switch stuck (Chrysler)',
- B2213:'Instrument cluster (CCN) internal fault',B162C:'Low beam circuit high (front control module)',B1630:'Low beam circuit high (front control module)',C1504:'Tire pressure sensor 4 not transmitting'
+ B2213:'Instrument cluster (CCN) internal fault',B162C:'Low beam circuit high (front control module)',B1630:'Low beam circuit high (front control module)',C1504:'Tire pressure sensor 4 internal fault (often a dead sensor battery)',C1502:'Tire pressure sensor 2 internal fault (often a dead sensor battery)'
 });
 const DTC_AREA=d=>{const k=d[0],n=parseInt(d.slice(1,3),10);
  if(k==='B')return 'Body (lights, cluster, doors, airbags, HVAC)';if(k==='C')return 'Chassis (ABS, tire pressure, steering)';if(k==='U')return 'Network (modules not talking to each other)';
  if(d[1]==='1'||d[1]==='3')return 'Manufacturer-specific engine or transmission code';
  const m={0:'Fuel and air metering',1:'Fuel and air metering',2:'Fuel injectors',3:'Ignition or misfire',4:'Emissions controls',5:'Speed, idle and auxiliary inputs',6:'Engine computer and outputs',7:'Transmission',8:'Transmission',9:'Transmission'};
  return m[parseInt(d[2],10)]||'Engine';};
-window.OBD={PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
+window.OBD={INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
 })();
