@@ -4,7 +4,7 @@
 // Every packet this page can send is on the fixed list below; anything else is refused before it reaches Bluetooth.
 (()=>{
 const O=window.OBD,$=id=>document.getElementById(id);
-const VER='exp-1.1 (built on DakotaScan v30; ChatGPT review fixes)';
+const VER='exp-1.2 (built on DakotaScan v30; trans temp watch)';
 const h2=b=>b.toString(16).padStart(2,'0').toUpperCase();
 const H=a=>Array.from(a||[],h2).join(' ');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -96,7 +96,7 @@ async function connect(){
  const fr=inn.frame.bind(inn);inn.frame=f=>{rec('rx',f);fr(f)};
  tr.onClose=()=>{log('Bluetooth link dropped');S.unstable='Bluetooth link dropped';S.tr=null;S.inn=null;S.init={};S.refs=new Set();setConn('Not connected',false);draw()};
  S.hw={ble_name:tr.dev&&tr.dev.name||'',service:tr.rx&&tr.rx.service?tr.rx.service.uuid:'',notify:tr.rx&&tr.rx.uuid||'',write:tr.tx&&tr.tx.uuid||'',write_mode:tr.mode||'',linked_local:locTime(Date.now()),browser:navigator.userAgent};
- S.tr=tr;S.inn=inn;S.init={};S.refs=new Set();S.unstable='';S.stop=false;S.malformed=0;S.link={checks:0,fails:0,consec:0};S.toRow=0;
+ S.connectedAt=Date.now();S.tr=tr;S.inn=inn;S.init={};S.refs=new Set();S.unstable='';S.stop=false;S.malformed=0;S.link={checks:0,fails:0,consec:0};S.toRow=0;
  setConn('Connected (nothing sent yet)',true);log('Linked. No requests sent yet. Pick a phase or a single test.');draw();
 }
 async function disconnect(){if(S.running){S.stop=true;return}const t=S.tr;S.tr=null;S.inn=null;S.init={};S.refs=new Set();if(t)try{await t.close()}catch(e){}setConn('Not connected',false);draw()}
@@ -160,8 +160,8 @@ const PIDV={ '0C':b=>((b[0]<<8)|b[1])/4,'05':b=>Math.round((b[0]-40)*1.8+32),'0D
  '06':b=>+((b[0]-128)*100/128).toFixed(1),'07':b=>+((b[0]-128)*100/128).toFixed(1),'42':b=>((b[0]<<8)|b[1])/1000};
 const PIDN={'0C':'rpm','05':'coolant_F','0D':'speed_mph','0B':'map_kPa','11':'throttle_pct','06':'stft_b1_pct','07':'ltft_b1_pct','42':'module_volts'};
 const res=(t,cls,why,cap)=>{t.cls=cls;t.why=why;if(cap)t.capability=cap};
-async function baseline(t){
- const D=t.decoded,secs=window.__expBaseSecs||60;
+async function baseline(t,secsIn){
+ const D=t.decoded,secs=secsIn||window.__expBaseSecs||60;
  const v=await step(t,'3C 02 plug voltage',0x3c,[0x02],2500,{valid:V.two});if(isValid(v))D.plug_volts_start=(v.reply.d[0]|v.reply.d[1]<<8)/1000;
  const rp=await step(t,'3C 01 dongle RPM',0x3c,[0x01],2500,{valid:V.two});if(isValid(rp))D.dongle_rpm=rp.reply.d[0]|rp.reply.d[1]<<8;
  const got={};let frames=0;
@@ -178,7 +178,8 @@ async function baseline(t){
  D.stream_frames=frames;D.seconds=secs;D.readings={};
  for(const p of STREAM){const x=got[p]||[];D.readings[PIDN[p]]=x.length?{n:x.length,min:Math.min(...x),max:Math.max(...x),last:x[x.length-1]}:{n:0}}
  const ok=STREAM.filter(p=>(got[p]||[]).length).length;
- if(ok)res(t,'valid',ok+' of 8 stream sensors answered, '+frames+' frames in '+secs+' s','dongle working normally');
+ if(ok===8)res(t,'valid','8 of 8 stream sensors answered, '+frames+' frames in '+secs+' s','dongle working normally');
+ else if(ok)res(t,'partial',ok+' of 8 stream sensors answered, '+frames+' frames in '+secs+' s: partial coverage, not normal full communication','partial');
  else if(S.stop)res(t,'stopped','Stopped before the stream ran');
  else{res(t,'stopped','The proven stream sent nothing: the dongle is not responding normally');S.unstable=S.unstable||'Baseline stream got no data'}}
 // Cleanup sends bypass the stop flag (only 46 00 and 43; the guard enforces that).
@@ -198,15 +199,19 @@ async function oemItem(t,id,lbl){
  S.refs.add(H(d));
  const g=await step(t,'62 read reference '+H(d),0x62,[d[0],d[1]],40000,{valid:V.rec62,retries:1,nrRetries:2,notReadyWait:[1000,3000]});
  if(!isValid(g)){res(t,g.result.cls,g.result.why,'not established');if(/C2 02/.test(g.result.why))t.notes.push('C2 02 after a full init: logged as "no vehicle data", not as "unsupported".');return null}
- const vals=OEMV(g.reply.d);t.decoded.records=vals.map((x,k)=>({...x,raw:H(g.reply.d.slice(k*10,k*10+10)),id_matches_reference:x.id.slice(2).toLowerCase()===(ref.toString(16).padStart(4,'0'))}));
- if(vals.every(x=>x.value===0))t.notes.push('All readings are zero: possible valid data, needs validation');
- res(t,'valid','62 returned '+vals.length+' record(s) for reference '+H(d),'value returned; meaning not yet confirmed');return vals}
-async function reDiscover(t){const a=await step(t,'47 re-discovery start',0x47,[],4000);if(!isOk(a))return false;await sleep(2000);
+ const vals=OEMV(g.reply.d);const refHex=ref.toString(16).padStart(4,'0');
+ const good=vals.filter(x=>x.id.slice(2).toLowerCase()===refHex&&Number.isFinite(x.value));
+ t.decoded.records=vals.map((x,k)=>({...x,raw:H(g.reply.d.slice(k*10,k*10+10)),id_matches_reference:x.id.slice(2).toLowerCase()===(ref.toString(16).padStart(4,'0'))}));
+ if(!good.length){res(t,'malformed','62 returned '+vals.length+' record(s), none with the requested reference and a finite value','not established');return null}
+ if(good.every(x=>x.value===0))t.notes.push('All readings are zero: possible valid data, needs validation');
+ res(t,'valid','62 returned a record for reference '+H(d)+' with a finite value','value returned; meaning not yet confirmed');return good}
+async function reDiscover(t){freshDiscovery('re-discovery inside '+t.id);delete S.init.I4;const a=await step(t,'47 re-discovery start',0x47,[],4000);if(!isOk(a))return false;await sleep(2000);
  const b=await step(t,'48 re-discovery finish',0x48,[],120000,{retries:1});if(isOk(b)){S.init.I4=Date.now();return true}return false}
 
 const TESTS={
  H:{name:'Hardware identity (E1 versions, E7 product id)',pre:[],max:10,run:hwid},
  B0:{name:'Baseline before: proven live stream 60 s + plug voltage',pre:['I1'],max:90,note:'Same stream DakotaScan uses on your truck. Proves the dongle is working normally before the experiments.',run:baseline},
+ BQ:{name:'Quick 10 s live-data check (coolant, RPM, voltage)',pre:['I1'],max:40,note:'Used by the trans temp watch, so each reading has coolant and RPM next to it.',run:t=>baseline(t,window.__expQuickSecs||10)},
  B1:{name:'Baseline after: proven live stream 60 s + plug voltage',pre:[],max:90,note:'If this fails while the first baseline worked, the experiments left the dongle in a bad state.',run:baseline},
  I1:{name:'Hello in RS2 order (E1, 47, 48, 40, 41)',pre:[],max:35,async run(t){
   const v=await step(t,'E1 versions',0xe1,[],5000,{valid:V.e1});
@@ -219,7 +224,7 @@ const TESTS={
   if(isValid(p))t.decoded.pids=p.reply.d.map(h2).join(' ');
   const need={E1:isValid(v),'47':isOk(a),'48':isOk(b),'41':isValid(p)};t.decoded.checks=need;
   const bad=Object.keys(need).filter(k=>!need[k]);
-  if(!bad.length){S.init.I1=Date.now();res(t,'valid','E1, 47, 48 and 41 all answered correctly'+(t.decoded.vin?'; VIN read':'; no VIN'))}
+  if(!bad.length){S.init.I1=Date.now();S.i1Rpm=S.phaseCheck?S.phaseCheck.rpm:null;res(t,'valid','E1, 47, 48 and 41 all answered correctly'+(t.decoded.vin?'; VIN read':'; no VIN'))}
   else res(t,'inconclusive','Init NOT complete: '+bad.map(k=>k+' ('+({E1:v,'47':a,'48':b,'41':p}[k].result.why)+')').join(', '))}},
  I2:{name:'Stop stream, reset single read (46 00, 43)',pre:[],max:8,async run(t){
   const a=await step(t,'46 00 stop stream',0x46,[0x00],4000,{want:0x47});const b=await step(t,'43 reset',0x43,[],4000);
@@ -256,7 +261,7 @@ const TESTS={
  T5:{name:'Transmission temp after full init (61 2B 04, then 62)',pre:['I1','I2','I3'],need:'on',max:400,note:'Engine running. Cold on Dec 13: raw 3066 = 47.9 °F if raw/64. Run again warm: a real sensor should read much higher.',async run(t){
   const v=await oemItem(t,0x042b,'trans temp');if(!v||!v[0])return;
   const raw=v[0].value;t.decoded.raw=raw;t.decoded.candidates={raw_div64_F:+(raw/64).toFixed(1),raw_div64_minus40_F:+(raw/64-40).toFixed(1)};
-  t.decoded.reading=(raw/64).toFixed(1)+' °F if raw/64 (unconfirmed; compare cold vs warm)';t.capability='value returned; trans temp not confirmed until it tracks warm-up'}},
+  t.decoded.reading=(raw/64).toFixed(1)+' °F if raw/64 (unconfirmed; compare cold vs warm)';t.capability='value returned; trans temp not confirmed until it tracks warm-up';t.why='raw '+raw+' = '+(raw/64).toFixed(1)+' °F if ÷64 (experimental, unconfirmed)'}},
  T10:{name:'OEM tire pressure (61 2F 04, then 62)',pre:['I1','I2','I3'],max:225,note:'Dec 13 key-on: 00 00 after 10 s of busy signals, then C2 05 twice. Waits up to 60 s.',async run(t){
   const v=await oemItem(t,0x042f,'tire pressure');if(v)t.decoded.values=v}},
  T6:{name:'IM readiness (AD 4B)',pre:['I1'],max:8,async run(t){const r=await step(t,'4B readiness',0x4b,[],8000,{valid:V.any});if(isValid(r)){t.decoded.bytes=r.reply.d.length;t.decoded.hex=H(r.reply.d);res(t,'valid','data reply ('+r.reply.d.length+' bytes)')}else res(t,r.result.cls,r.result.why)}},
@@ -269,6 +274,7 @@ const TESTS={
 window.__expTests=TESTS;
 
 const PHASES={
+ TA:{name:'Trans temp watch, step 1: key ON, engine OFF (after unplugging the dongle 10 s)',rpm:'off',list:['H','I1']},
  A:{name:'Key ON, engine OFF',rpm:'off',list:['H','I1','B0','T9','T6','T8','T7','T10']},
  B:{name:'Engine running, parked (cold is fine)',rpm:'on',list:['I2','I3','T5','T4']},
  C:{name:'Warm engine, after a 15-20 minute drive, parked and running',rpm:'on',list:['I1','I2','T5','T1','T10','B1','H'],after:{T1:['T2','T3']}},
@@ -277,6 +283,9 @@ for(const p of Object.values(PHASES))p.max=p.list.reduce((a,id)=>a+TESTS[id].max
 
 // ---------- runner ----------
 const OKC=new Set(['valid','ok']);
+// Init flags that a fresh vehicle discovery (I1 or I4) makes stale, together with the OEM references.
+const DEP=['I2','I3','T2'];
+function freshDiscovery(why){S.ttReady=0;if(S.refs.size)log('OEM references cleared ('+why+'): '+[...S.refs].join(', '));S.refs.clear();for(const k of DEP)delete S.init[k]}
 async function runTest(id,phase){
  const def=TESTS[id];const fresh=['I2','I3'];
  for(const p of def.pre){if(S.stop||S.unstable)return null;if(fresh.includes(p)||!S.init[p]){const r=await runOne(p,phase,'needed before '+id);if(!r||!OKC.has(r.cls)){log(id+' not run: '+p+' did not complete ('+(r?r.why:'not run')+')');return {cls:'not run',why:p+' did not complete'}}}}
@@ -284,9 +293,12 @@ async function runTest(id,phase){
  return runOne(id,phase)}
 async function runOne(id,phase,why){
  const def=TESTS[id];if(!S.inn){log('Not connected');return null}
- const t={id,name:def.name,phase:phase?PHASES[phase].name:'single test',reason:why||'',started:locTime(Date.now()),t0:now(),steps:[],frames:[],keepalive:0,decoded:{},notes:[],capability:'not established',
-  init:{ken_says:phase?PHASES[phase].name:'single test',done_this_connection:Object.keys(S.init).filter(k=>S.init[k]),stream:'off',firmware:S.fw&&S.fw.firmware||'not read yet',engine_check:S.phaseCheck||null}};
+ const t={id,name:def.name,phase:phase==='TW'?'Trans temp watch, step 2: engine running':phase?PHASES[phase].name:'single test',reason:why||'',started:locTime(Date.now()),t0:now(),steps:[],frames:[],keepalive:0,decoded:{},notes:[],capability:'not established',
+  init:{ken_says:phase==='TW'?'Trans temp watch, step 2: engine running':phase?PHASES[phase].name:'single test',done_this_connection:Object.keys(S.init).filter(k=>S.init[k]),stream:'off',firmware:S.fw&&S.fw.firmware||'not read yet',engine_check:S.phaseCheck||null}};
  S.cur=t;drawProg(id);
+ // An init step's flag is cleared before it runs, so a failure never leaves an older success standing.
+ if(['I1','I2','I3','I4','T2'].includes(id))delete S.init[id];
+ if(id==='I1'||id==='I4')freshDiscovery(id+' starts a fresh vehicle discovery');
  if(!S.unstable&&!S.stop)await linkCheck(t);
  if(S.unstable||S.stop){t.cls='stopped';t.why=S.unstable?'Link unstable: '+S.unstable:'Stop pressed';finish(t);return t}
  try{await def.run(t)}catch(e){t.notes.push('Error: '+e.message);if(!t.cls){t.cls='stopped';t.why=e.message}}
@@ -321,11 +333,49 @@ async function runPhase(p){
    if(ph.after&&ph.after[list[i]]){if(r&&r.cls==='valid'){list.splice(i+1,0,...ph.after[list[i]]);S.phaseRun.n=list.length;log('T1 returned valid records, so T2 and T3 are added')}else log('T1 did not return valid records, so T2 and T3 are skipped')}
    await sleep(1500);
   }
-  if(!S.stop&&!S.unstable)S.phaseLeft=[];
+  if(!S.stop&&!S.unstable){S.phaseLeft=[];if(p==='TA'&&S.init.I1&&S.phaseCheck&&S.phaseCheck.rpm!==null&&S.phaseCheck.rpm<=300){S.ttReady=Date.now();S.engineOnAt=0;log('Step 1 done. Now start the engine, leave it in Park, and tap "Watch trans temp".')}}
  }finally{
   if(S.stop||S.unstable){markNotRun(S.phaseLeft||[],ph.name);setTimeout(()=>{$('dlCard').scrollIntoView({behavior:'smooth'});$('dlCard').classList.add('warn')},300)}
   S.running=false;const why=S.unstable?'Stopped: link unstable ('+S.unstable+'). Unplug the dongle 10 s, reconnect, then rerun the phase.':S.stop?'Stopped'+(S.stopWhy?': '+S.stopWhy:'')+'.':'Finished.';
   log('=== '+ph.name+': '+why+' ===');S.phaseRun=null;S.stop=false;draw();chime()}}
+// ---------- trans temp watch (experimental) ----------
+// Repeats the only sequence that ever returned a value (Dec 13 9:31): discovery (I1) with the engine OFF, then after the
+// engine starts, I2, I3, 61 2B 04, 62 [ref] with NO new discovery. Then one control: fresh I1 with the engine running, then T5.
+S.tt=(()=>{try{return JSON.parse(localStorage.getItem('dakExpTT')||'[]')}catch(e){return []}})();
+async function ttRound(label,mode){
+ const q=await runTest('BQ',mode);const r=await runTest('T5',mode);const g=x=>x&&x.decoded&&x.decoded.readings;
+ const st61=r&&r.steps?r.steps.find(x=>/^61/.test(x.label)):null,st62=r&&r.steps?r.steps.find(x=>/^62/.test(x.label)):null;
+ const row={n:label,time:new Date().toLocaleTimeString(),cls:r?r.cls:'not run',raw:r&&r.decoded?r.decoded.raw??null:null,f:r&&r.decoded&&r.decoded.candidates?r.decoded.candidates.raw_div64_F:null,
+  coolant_F:g(q)?g(q).coolant_F.last:null,rpm:g(q)?g(q).rpm.last:null,volts:q&&q.decoded?q.decoded.plug_volts_end??q.decoded.plug_volts_start:null,
+  connection_age_s:S.connectedAt?Math.round((Date.now()-S.connectedAt)/1000):null,engine_running_s:S.engineOnAt?Math.round((Date.now()-S.engineOnAt)/1000):null,
+  discovery:S.init.I1?('I1 at '+new Date(S.init.I1).toLocaleTimeString()+' with RPM '+(S.i1Rpm??'unknown')+(S.i1Rpm!==null&&S.i1Rpm!==undefined?(S.i1Rpm<=300?' (engine off)':' (engine running)'):'')):'none',
+  init_flags:Object.keys(S.init).filter(k=>S.init[k]),ref:r&&r.decoded?r.decoded.reference||null:null,
+  ms_61:st61&&st61.attempts[0]?st61.attempts[0].elapsed_ms:null,ms_62:st62&&st62.attempts[0]?st62.attempts[0].elapsed_ms:null,reply_62:st62?(st62.reply_kind||'')+' '+(st62.reply_hex||st62.result.why):'',why:r?r.why:''};
+ S.tt.push(row);try{localStorage.setItem('dakExpTT',JSON.stringify(S.tt))}catch(e){}draw();return row}
+// Timed series: readings at these minutes after the engine started (Ken: 0, 2, 5, 10), then one control after a fresh discovery.
+async function runWatch(){
+ if(S.running||!S.inn)return;
+ if(!S.ttReady){log('Trans temp watch: do step 1 first (key ON, engine OFF) on this connection. Nothing was sent.');S.stopWhy='step 1 not done';markNotRun(['T5'],'Trans temp watch');draw();return}
+ const sched=window.__ttSched||[0,2,5,10];
+ S.running=true;S.stop=false;S.stopWhy='';S.phaseRun={p:'TW',i:0,n:sched.length+1};draw();
+ log('=== Trans temp watch: readings at '+sched.join(', ')+' min after start, then one control ===');
+ try{
+  const ec=await engineCheck('on','trans temp watch');if(!ec.ok){S.stopWhy=ec.why;S.stop=true;log('Stopped: '+ec.why);markNotRun(['T5'],'Trans temp watch');return}
+  S.engineOnAt=S.engineOnAt||Date.now();
+  for(let k=0;k<sched.length;k++){
+   const at=S.engineOnAt+sched[k]*60000*(window.__ttScale||1);
+   S.step={t0:now(),rx:[],ms:Math.max(0,at-Date.now()),label:'Waiting for the '+sched[k]+' min reading'};while(Date.now()<at&&!S.stop&&!S.unstable&&S.inn)await sleep(250);S.step=null;
+   if(S.stop||S.unstable)break;S.phaseRun={p:'TW',i:k,n:sched.length+1};drawProg('T5');
+   await ttRound(sched[k]+' min','TW');
+  }
+  if(!S.stop&&!S.unstable){S.phaseRun={p:'TW',i:sched.length,n:sched.length+1};log('Control: fresh discovery with the engine running, then T5 once');
+   const i=await runOne('I1','TW','control: fresh discovery with the engine running');
+   if(i&&OKC.has(i.cls))await ttRound('control (fresh I1, engine running)','TW')}
+ }finally{S.running=false;S.phaseRun=null;const why=S.unstable?'Stopped: link unstable ('+S.unstable+')':S.stop?'Stopped'+(S.stopWhy?': '+S.stopWhy:''):'Finished';log('=== Trans temp watch: '+why+' ===');S.stop=false;draw();chime()}}
+// One trans temp reading with coolant, RPM and voltage next to it, any time (after the drive, after a power cycle).
+async function runTTNow(){if(S.running||!S.inn)return;S.running=true;S.stop=false;S.stopWhy='';draw();
+ try{const ec=await engineCheck('on','trans temp now');if(!ec.ok){S.stopWhy=ec.why;log('Not run: '+ec.why);markNotRun(['T5'],'Trans temp now');return}
+  await ttRound('now','TW')}finally{S.running=false;S.stop=false;draw()}}
 async function runSingle(id){if(S.running||!S.inn)return;S.running=true;S.stop=false;S.stopWhy='';draw();
  try{const ec=await engineCheck(TESTS[id].need,'single test '+id);if(!ec.ok){S.stopWhy=ec.why;log(id+' not run: '+ec.why);markNotRun([id],'single test');return}
   await runTest(id,null)}finally{S.running=false;S.stop=false;draw()}}
@@ -358,7 +408,7 @@ function exportData(){const d=new Date();
   link:{checks:S.link.checks,failed:S.link.fails,unstable:S.unstable||null,checksum_errors:S.inn?S.inn.bad||0:S.lastBad||null,latency:S.inn?S.inn.stat:null},
   safety:{allowed_packets:Object.keys(ALLOW).map(k=>({cmd_data:k,purpose:ALLOW[k]})).concat([{cmd_data:'62:<ref>',purpose:'only a 2-byte non-zero reference returned by a validated 61 reply on the same connection'}]),
    never_sent:'Mode 08 (AD 06), erase, actuator, programming, firmware, mode-switch and tunnel commands are not on the list and are refused before Bluetooth.'},
-  blocked:S.blocked,late_replies:S.late,malformed_chunks:S.malformed||0,refs_this_connection:[...(S.refs||[])],
+  trans_temp_watch:S.tt,blocked:S.blocked,late_replies:S.late,malformed_chunks:S.malformed||0,refs_this_connection:[...(S.refs||[])],
   results:S.results,timeline:S.timeline.map(f=>({ms:f.t,dir:f.dir,hex:MH(f.b)})),log:S.log};
  return out}
 window.__expExport=()=>{const o=exportAll();return o};
@@ -373,6 +423,8 @@ function draw(){
  for(const p of Object.keys(PHASES)){const el=$('ph'+p);if(!el)continue;const ph=PHASES[p];
   el.querySelector('.list').innerHTML=ph.list.concat(ph.after?Object.values(ph.after).flat():[]).filter((x,i,a)=>a.indexOf(x)===i).map(testRow).join('');
   el.querySelector('.runph').disabled=!S.inn||S.running}
+ const tt=$('ttTable');if(tt)tt.innerHTML=S.tt.length?'<table style="width:100%;font-size:14px;border-collapse:collapse"><tr><th align=left>#</th><th align=left>Time</th><th align=left>Raw</th><th align=left>°F if ÷64</th><th align=left>Coolant °F</th><th align=left>RPM</th><th align=left>61 ms</th><th align=left>Result</th></tr>'+S.tt.map(r=>'<tr><td>'+esc(r.n)+'</td><td>'+r.time+'</td><td>'+(r.raw??'—')+'</td><td>'+(r.f??'—')+'</td><td>'+(r.coolant_F??'—')+'</td><td>'+(r.rpm??'—')+'</td><td>'+(r.ms_61??'—')+'</td><td>'+esc(r.cls)+'</td></tr>').join('')+'</table>':'<p class="note">No readings yet.</p>';
+ const wb=$('ttWatch');if(wb)wb.disabled=!S.inn||S.running||!S.ttReady;const wn=$('ttNow');if(wn)wn.disabled=!S.inn||S.running;
  $('other').innerHTML=['H','B0','B1','I4','T2','T3'].map(testRow).join('');
  $('stopBtn').disabled=!S.running;$('connBtn').disabled=!!S.tr;$('discBtn').disabled=!S.tr;
  $('fw').textContent=S.fw?'Dongle firmware '+S.fw.firmware+', bootloader '+S.fw.bootloader:'';
@@ -382,7 +434,7 @@ function draw(){
  drawProg()}
 function drawProg(id){const pr=$('prog');
  if(!S.running){pr.hidden=true;return}pr.hidden=false;
- const ph=S.phaseRun;$('progTxt').textContent=(ph?PHASES[ph.p].name+': step '+(ph.i+1)+' of '+ph.n+' · ':'')+(id?id+' '+TESTS[id].name:(S.cur?S.cur.id+' '+S.cur.name:''));
+ const ph=S.phaseRun;$('progTxt').textContent=(ph?(ph.p==='TW'?'Trans temp watch':PHASES[ph.p].name)+': step '+(ph.i+1)+' of '+ph.n+' · ':'')+(id?id+' '+TESTS[id].name:(S.cur?S.cur.id+' '+S.cur.name:''));
  $('bar').style.width=ph?Math.round(100*ph.i/ph.n)+'%':'50%';drawWait()}
 function drawWait(){const el=$('wait');if(!el)return;if(!S.step){el.textContent=S.stop?'Stopping after the current request…':'';return}
  const s=(now()-S.step.t0)/1000;el.textContent=S.step.label+': waiting '+s.toFixed(0)+' s of '+(S.step.ms/1000)+' s'+(S.cur&&S.cur.keepalive?' · dongle busy signals: '+S.cur.keepalive:'')+(S.stop?' · will stop after this':'')}
@@ -390,7 +442,7 @@ setInterval(drawWait,1000);
 
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.one)runSingle(b.dataset.one);
- if(b.dataset.ph)runPhase(b.dataset.ph);
+ if(b.dataset.ph)runPhase(b.dataset.ph);if(b.id==='ttWatch')runWatch();if(b.id==='ttNow')runTTNow();if(b.id==='ttClr'){S.tt=[];localStorage.removeItem('dakExpTT');draw()}
  if(b.id==='connBtn')connect();if(b.id==='discBtn')disconnect();
  if(b.id==='stopBtn'){S.stop=true;drawWait();log('Stop asked. The current request finishes or times out first.')}
  if(b.id==='dlBtn')exportAll();if(b.id==='txtBtn')exportText();

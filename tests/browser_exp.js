@@ -74,13 +74,23 @@ ok(/Malformed/.test(ex3.link.unstable||'')&&ex3.malformed_chunks>=1,'bytes outsi
 // silent dongle
 await p.click('#discBtn');await p.waitForTimeout(200);await inject();await conn();await p.evaluate(()=>{window.__mute=1});
 await p.click('[data-ph="C"]');await idle();res=await R();ok(res.slice(-3).every(r=>r.cls==='not run'),'silent dongle: phase stops, rest not run');await p.evaluate(()=>{window.__mute=0});
+// trans temp watch: engine-off discovery, then readings with context, then a control after a fresh discovery
+await p.click('#discBtn');await p.waitForTimeout(200);await inject();await conn();
+await p.evaluate(()=>{window.__fk={tt:3066};window.__rpmv=0;window.__rpm0=1;window.__expQuickSecs=2;window.__ttSched=[0,0.05];window.__ttScale=1});
+ok(await p.evaluate(()=>document.getElementById('ttWatch').disabled),'watch locked until step 1');
+await p.click('[data-ph="TA"]');await idle();
+await p.evaluate(()=>{window.__rpmv=780;window.__rpm0=0});await p.click('#ttWatch');await idle();
+const tt=await p.evaluate(()=>window.__expExport().trans_temp_watch);console.log(JSON.stringify(tt.map(r=>[r.n,r.raw,r.f,r.coolant_F,r.rpm,r.volts,r.ms_61,r.discovery,r.connection_age_s])));
+ok(tt.length===3&&tt[0].raw===3066&&tt[0].f===47.9&&tt[0].coolant_F!==null&&tt[0].rpm!==null&&tt[0].volts>0&&tt[0].ms_61>=0&&/engine off/.test(tt[0].discovery)&&tt[0].connection_age_s>=0,'watch rows carry raw, candidate, coolant, RPM, volts, timing, discovery state, connection age');
+ok(/engine running/.test(tt[2].discovery)&&/control/.test(tt[2].n),'control reading after a fresh discovery with the engine running');
+const ttRes=await R();ok(ttRes.filter(r=>r.id==='I1').pop().cls==='valid','control I1 valid');
 // guard refuses unlisted and unbound packets
 const gr=await p.evaluate(()=>[window.__expAllowed(0x62,[0x25,0],new Set()),window.__expAllowed(0x62,[0x25,0],new Set(['25 00'])),window.__expAllowed(0x06,[]),window.__expAllowed(0xe5,[])]);
 ok(JSON.stringify(gr)==='[false,true,false,false]','guard: 62 only with a bound reference; 06 and E5 refused');
 w=await W();ok(w.every(x=>!/^ad (06|80|ee|3e|49|e[2-6]|f[0-3]|8[c-e]|7[0-5]|fb) /.test(x)),'no forbidden writes ('+w.length+' sent)');
 // exports
 const [dl]=await Promise.all([p.waitForEvent('download'),p.click('#dlBtn')]);const ex=JSON.parse(fs.readFileSync(await dl.path(),'utf8'));
-ok(ex.results.length===res.length&&ex.hardware&&Array.isArray(ex.blocked),'JSON export complete ('+ex.results.length+' results, '+ex.blocked.length+' blocked)');
+const resN=await R();ok(ex.results.length===resN.length&&ex.hardware&&Array.isArray(ex.blocked),'JSON export complete ('+ex.results.length+' results, '+ex.blocked.length+' blocked)');
 const [dt]=await Promise.all([p.waitForEvent('download'),p.click('#txtBtn')]);const tx=fs.readFileSync(await dt.path(),'utf8');
 ok(/=== T5/.test(tx)&&!/FAKEVIN/.test(tx),'text export works, VIN masked');
 console.log('ERR',errs);console.log(fail.length?'FAILED '+fail.length:'ALL PASSED');

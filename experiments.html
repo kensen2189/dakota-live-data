@@ -30,6 +30,12 @@ h3{margin:0 0 4px;font-size:21px}
  </div>
  <div class="card"><h3>1. Connect</h3><div class="row"><button class="pri" id="connBtn">Connect to Dongle425</button><button id="discBtn" disabled>Disconnect</button></div><p class="note" id="fw" style="margin:8px 0 0"></p></div>
  <div class="card" id="prog" hidden><b id="progTxt"></b><div class="barw"><div id="bar"></div></div><div class="note" id="wait" style="margin:0 0 8px"></div><button id="stopBtn">Stop after this request</button></div>
+ <div class="card" id="phTA" style="border:2px solid var(--red)"><h3>Trans temp watch (experimental, next cold start)</h3>
+  <p class="note">Repeats the only sequence that ever returned a trans temp value. Before you start: the truck has sat overnight, the engine is cold. Unplug the dongle for 10 seconds, plug it back in, turn the key ON (engine OFF), then connect.</p>
+  <button class="pri runph" data-ph="TA">Step 1: key ON, engine OFF</button><div class="list"></div>
+  <p class="note" style="margin-top:10px">Then start the engine, leave it in Park with the parking brake on, and tap Step 2. It reads trans temp right away and again at 2, 5 and 10 minutes, with coolant, RPM and voltage next to each reading, then does one control reading after a fresh discovery. Stay parked the whole time.</p>
+  <div class="row"><button class="pri" id="ttWatch" disabled>Step 2: watch trans temp</button><button id="ttNow" disabled>Read trans temp now</button><button id="ttClr">Clear table</button></div>
+  <div id="ttTable" style="margin-top:10px"></div></div>
  <div class="card" id="phA"><h3>2. Key ON, engine OFF</h3><p class="note">About 4 minutes (up to 6 if tire pressure waits the full minute). Hardware identity, hello, 60 s proven live-data baseline, freeze frame and code counts, readiness, stored profiles, vehicle data buffer, OEM tire pressure.</p><button class="pri runph" data-ph="A">Run all key-on tests</button><div class="list"></div></div>
  <div class="card" id="phB"><h3>3. Engine running, parked (cold is fine)</h3><p class="note">About 1-3 minutes. In Park, foot off the gas. Speed check (must read 0), trans temp (cold), OEM all-items list (one try, list only).</p><button class="pri runph" data-ph="B">Run all engine-running tests</button><div class="list"></div></div>
  <div class="card" id="phC"><h3>4. Warm, after a 15-20 minute drive, parked and running</h3><p class="note">About 5 minutes, up to 15 if the dongle keeps timing out. Trans temp (warm), Mode 06 misfire (waits up to 2 minutes per try, 3 tries), Mode 05 only if Mode 06 answers, tire pressure again, the 60 s baseline again, hardware identity again.</p><button class="pri runph" data-ph="C">Run all warm tests</button><div class="list"></div></div>
@@ -40,5 +46,5 @@ h3{margin:0 0 4px;font-size:21px}
 </div>
 <script src="obd.js?v=30"></script>
 <script src="exp_packets.js?v=2"></script>
-<script src="exp.js?v=2"></script>
+<script src="exp.js?v=3"></script>
 </body></html>
