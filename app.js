@@ -80,7 +80,7 @@ async function pollInn(){
  const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;if(pid==='0E'&&!(st.vals.rpm>300))return;st.vals[p.key]=v;st.ts[p.key]=Date.now();
   if(typeof v==='number'){const h=st.hist[p.key]=st.hist[p.key]||[];h.push(v);if(h.length>160)h.shift()}n++};
  while(st.polling&&st.elm===e){
-  if(st.pause){await e.streamStop();await st.pause;continue}
+  if(st.pause){await st.pause;continue} // the job already stopped the stream; stopping here again could cut off a job's own stream
   // What is on screen gets priority. RPM and speed go in every list; the rest rotate through the free slots.
   const shown=shownKeys().map(k=>K(k).pid),pids=shown;
   const bg=st.rec?st.rec.keys.map(k=>K(k).pid).filter(x=>!shown.includes(x)):[];
@@ -126,7 +126,7 @@ async function poll(){
 // Run a one-off job (codes, monitors) between live reads.
 // One-off jobs run one at a time, and live data pauses while each runs.
 let jobQ=Promise.resolve();
-function job(fn){const run=async()=>{let done;st.pause=new Promise(r=>done=r);try{if(st.elm&&st.elm.streamStop)await st.elm.streamStop();return await fn()}finally{st.pause=null;done()}};const p=jobQ.then(run,run);jobQ=p.catch(()=>{});return p}
+function job(fn,label){const run=async()=>{let done;st.pause=new Promise(r=>done=r);const t0=Date.now(),rec=st.rec;try{if(st.elm&&st.elm.streamStop)await st.elm.streamStop();return await fn()}finally{st.pause=null;done();const sec=(Date.now()-t0)/1000;if(rec&&rec===st.rec&&sec>=3){(rec.marks=rec.marks||[]).push({t:t0,note:`no live data for ${Math.round(sec)} s (${label||'test'})`,gap:1})}}};const p=jobQ.then(run,run);jobQ=p.catch(()=>{});return p}
 
 // ---------- recording ----------
 let wake=null;
@@ -139,7 +139,7 @@ async function recStart(){
 }
 async function recStop(){
  const r=st.rec;st.rec=null;clearInterval(st.saveT);try{wake&&wake.release()}catch(e){}wake=null;
- if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await db.put(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
+ if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.tests=testsNow();r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await db.put(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
  drawRec();
 }
 // ---------- battery check ----------
@@ -218,7 +218,7 @@ async function altTest(){
   drop!=null?(drop>0.5?`Voltage drops ${drop.toFixed(2)} V with lights and blower on. The alternator struggles under load`:'Holds up under load'):''].filter(Boolean).join('. ');
  say(`<div class="res"><div>Idle<br><b>${f(res.idle)}</b></div><div>2,000 RPM<br><b>${f(res.high)}</b></div><div>Idle + load<br><b>${f(res.load)}</b></div></div><div class="sub" style="margin-top:6px">${verdict}.</div>`);
  tl(`Alternator test: idle ${f(res.idle)}, 2000 rpm ${f(res.high)}, idle+load ${f(res.load)}. ${verdict}`);
- const h=ls.get('dakAlt',[]);h.push({at:Date.now(),...res});ls.set('dakAlt',h.slice(-20));
+ const h=ls.get('dakAlt',[]);h.push({at:Date.now(),...res,verdict});ls.set('dakAlt',h.slice(-20));
 }
 $('altBtn').addEventListener('click',altTest);
 async function svcChecks(){
@@ -231,24 +231,50 @@ async function svcChecks(){
    const r=await e.svc(id);out.push([name,r]);tl(`${name}: ${r.text} (raw ${r.raw})`)}
   try{const v=await e.battV();out.push(['Battery voltage',{text:v.toFixed(2)+' V'}]);tl('Battery voltage: '+v.toFixed(2)+' V')}catch(x){}
  })}catch(x){tl('Service checks: '+x.message)}
- $('svcBtn').disabled=false;
+ $('svcBtn').disabled=false;ls.set('dakSvc',{at:Date.now(),out:out.map(([n,r])=>({name:n,text:r.text,raw:r.raw||''}))});
  $('svcTxt').innerHTML='<div class="res" style="grid-template-columns:1fr 1fr">'+out.map(([n,r])=>`<div>${esc(n)}<br><b>${esc(r.text)}</b></div>`).join('')+'</div>';
 }
 $('svcBtn').addEventListener('click',svcChecks);
+const hx2=n=>n.toString(16).toUpperCase().padStart(2,'0');
 let sweepRun=null;
+// Asks the engine computer itself which sensors it has (the standard 00/20/40… lists), then reads every one of them
+// in groups of 8, the same way the gauges do. Every answer, refusal and error goes in the test log.
 async function pidSweep(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
- if(sweepRun){sweepRun.cancel=true;return}
- const R=sweepRun={cancel:false};$('sweepBtn').textContent='Stop sweep';const found=[];
- try{for(let p=1;p<=0xA0&&!R.cancel;p++){
-  if([0x20,0x40,0x60,0x80,0xA0].includes(p))continue;
-  const pid=hx2(p);$('sweepTxt').textContent=`Asking sensor ${pid} of A0… ${found.length} answered so far`;
-  await job(async()=>{try{const r=await e.send('01'+pid,2500);const l=(r[0]||'').replace(/\s/g,'');if(l.startsWith('41'+pid)&&l.length>4){const known=O.BY_PID[pid];found.push(pid);tl(`Sensor ${pid}${known?' ('+known.label+')':' (not in this page yet)'}: raw ${l.slice(4)}${known&&l.length>=4+known.bytes*2?' = '+known.dec(...l.slice(4).match(/../g).map(x=>parseInt(x,16)))+' '+known.unit:''}`)}}catch(x){}})}}
- catch(x){tl('Sweep: '+x.message)}
+ if(sweepRun){sweepRun.cancel=true;tl('Sweep: stopped by a tap on Stop');return}
+ if(!e.streamStart){toast('This needs the Maddox in Innova mode');return}
+ const R=sweepRun={cancel:false};$('sweepBtn').textContent='Stop sweep';
+ const res={at:Date.now(),lists:{},sup:[],vals:{},fails:[]},say=t=>$('sweepTxt').textContent=t;
+ tl('Sweep started');
+ try{
+  for(const b of [0x00,0x20,0x40,0x60,0x80,0xA0]){if(R.cancel)break;
+   say(`Asking which sensors ${hx2(b+1)}–${hx2(b+0x20)} exist…`);
+   await job(async()=>{try{const r=await e.send('01'+hx2(b),3000),l=(r[0]||'').replace(/\s/g,'');
+    if(l.startsWith('41'+hx2(b))&&l.length>=12){const bits=parseInt(l.slice(4,12),16)>>>0;res.lists[hx2(b)]=l.slice(4,12);
+     for(let i=0;i<32;i++)if(bits&(2**(31-i)))res.sup.push(hx2(b+1+i));tl(`Supported list ${hx2(b)}: ${l.slice(4,12)}`)}
+    else{res.fails.push(hx2(b)+': '+(r[0]||'no data'));tl(`Supported list ${hx2(b)}: no answer (${r[0]||'no data'})`)}}
+   catch(x){res.fails.push(hx2(b)+': '+x.message);tl(`Supported list ${hx2(b)}: error, ${x.message}`)}},'sensor sweep');
+   if(b<0xA0&&!res.sup.includes(hx2(b+0x20))){if(res.lists[hx2(b)])tl(`The engine computer says it has no sensors past ${hx2(b+0x20)}.`);break}}
+  const want=res.sup.filter(x=>!['20','40','60','80','A0','C0'].includes(x));
+  if(st.sup){const dong=[...st.sup].filter(x=>!['20','40','60','80','A0'].includes(x));
+   const extra=want.filter(x=>!st.sup.has(x)),miss=dong.filter(x=>!want.includes(x));
+   tl(`Engine computer lists ${want.length} sensors; the dongle's own list has ${dong.length}.`+(extra.length?` Only in the computer's list: ${extra.join(' ')}.`:'')+(miss.length?` Only in the dongle's list: ${miss.join(' ')}.`:' The two lists match.'))}
+  for(let i=0;i<want.length&&!R.cancel;i+=8){const g=want.slice(i,i+8);
+   say(`Reading sensors ${i+1}–${i+g.length} of ${want.length}…`);
+   await job(async()=>{try{await e.streamStart(g,(pid,bb)=>{res.vals[pid]=Array.from(bb)});await O.sleep(g.length*380+1500)}
+    catch(x){res.fails.push(g.join(',')+': '+x.message);tl(`Reading ${g.join(' ')}: error, ${x.message}`)}
+    finally{try{await e.streamStop()}catch(x){}}},'sensor sweep')}
+  for(const pid of want){const v=res.vals[pid],k=O.BY_PID[pid];
+   if(!v){tl(`Sensor ${pid}${k?' ('+k.label+')':''}: listed but no reading came back`);continue}
+   let d='';try{if(k&&v.length>=k.bytes){const x=k.dec(...v);d=' = '+(typeof x==='number'?x.toFixed(k.dp??1):x)+' '+k.unit}}catch(x){}
+   tl(`Sensor ${pid}${k?' ('+k.label+')':' (not on the page yet)'}: raw ${v.map(hx2).join(' ')}${d}`)}
+ }catch(x){tl('Sweep: '+x.message)}
  sweepRun=null;$('sweepBtn').textContent='Start sweep';
- $('sweepTxt').textContent=`Done. ${found.length} sensor numbers answered: ${found.join(' ')}. Details are in the test log below.`;tl('Sweep finished: '+found.join(' '));
+ const got=Object.keys(res.vals).length;res.read=got;ls.set('dakSweep',res);
+ say(`${R.cancel?'Stopped. ':'Done. '}The engine computer lists ${res.sup.length?res.sup.filter(x=>!['20','40','60','80','A0'].includes(x)).length:'no'} sensors, and ${got} sent a reading.${res.fails.length?' '+res.fails.length+' request(s) failed.':''} Details are in the test log below.`);
+ tl(`Sweep finished: ${got} sensors read${res.fails.length?', failures: '+res.fails.join('; '):''}`);
 }
-const hx2=n=>n.toString(16).toUpperCase().padStart(2,'0');
+
 async function m06Probe(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
  if(!e.probe){toast('This needs the Maddox in Innova mode');return}
@@ -256,11 +282,11 @@ async function m06Probe(){
  const ask=[[0x00,'supported test list'],[0xA1,'misfire, all cylinders'],...[1,2,3,4,5,6,7,8].map(n=>[0xA1+n,'misfire, cylinder '+n])];
  try{for(const [mid,what] of ask){
   $('m06Txt').textContent=`Asking Mode 06 ${hx2(mid)} (${what})…`;
-  await job(async()=>{try{const r=await e.probe(0x06,mid,3000);const ans=r.type===0xda&&r.d[0]===0x06;if(ans)got++;tl(`Mode 06 ${hx2(mid)} ${what}: ${ans?'answered':r.type===0xda?'reply came back marked as mode '+hx2(r.d[0]||0)+', so the dongle likely ignored the mode':'refused'} (raw ${r.raw})`)}catch(x){tl(`Mode 06 ${hx2(mid)} ${what}: no answer (${x.message})`)}});
+  await job(async()=>{try{const r=await e.probe(0x06,mid,3000);const ans=r.type===0xda&&r.d[0]===0x06;if(ans)got++;tl(`Mode 06 ${hx2(mid)} ${what}: ${ans?'answered':r.type===0xda?'reply came back marked as mode '+hx2(r.d[0]||0)+', so the dongle likely ignored the mode':'refused'} (raw ${r.raw})`)}catch(x){tl(`Mode 06 ${hx2(mid)} ${what}: no answer (${x.message})`)}},'Mode 06 probe');
   if(mid===0x00&&!got){tl('Mode 06: the dongle did not pass the first request, so the rest were skipped.');break}}}
  catch(x){tl('Mode 06: '+x.message)}
  $('m06Btn').disabled=false;
- $('m06Txt').textContent=got?`${got} answers came back. Send me the test log so I can decode them.`:'The dongle did not pass Mode 06. Misfire counts are not reachable through it.';
+ ls.set('dakM06',{at:Date.now(),answered:got});$('m06Txt').textContent=got?`${got} answers came back. Send me the test log so I can decode them.`:'The dongle did not pass Mode 06. Misfire counts are not reachable through it.';
 }
 $('m06Btn').addEventListener('click',m06Probe);
 
@@ -269,7 +295,7 @@ function recKeys(){return O.PIDS.filter(p=>!st.sup||st.sup.has(p.pid)).map(p=>p.
 function showSaved(r){const s=$('saved');s.hidden=false;
  const n=ls.get('dakRecCount',0)+1;ls.set('dakRecCount',n);const askOdo=n%3===1;
  s.innerHTML=`<h3>✓ Recording saved</h3><div class="sub">${esc(r.name)} · ${dur(r.end-r.start)} · ${r.keys.length} sensors · ${r.rows.length.toLocaleString()} rows</div>
- <div class="acts"><button class="pri" data-sv="csv">Download CSV</button><button data-sv="json">JSON</button><button data-sv="share">Share…</button></div>
+ <div class="acts"><button class="pri" data-sv="csv">Download everything (CSV)</button><button data-sv="json">JSON</button><button data-sv="share">Share…</button></div>
  ${askOdo?`<div class="odo"><label>Quick check: what's the odometer right now? <input id="odoIn" inputmode="numeric" placeholder="e.g. 144500"></label> <button data-sv="odo">Save</button></div>`:''}
  <ol class="sub"><li>Tap <b>Download CSV</b>. It saves to your Downloads folder.</li><li>Open your <b>Dakota</b> project in the Claude app, tap <b>+</b>, then attach the file from Downloads.</li><li><b>Share…</b> also works, but the Claude app opens it in a new chat, not your project.</li></ol>`;
  st.lastLog=r;s.scrollIntoView({behavior:'smooth',block:'center'})}
@@ -326,7 +352,7 @@ async function readCodesInn(quiet,bg){
  st.scanning=true;const show=t=>{st.scanMsg=t;$('codeWhen').textContent=t;alertCard()};
  try{
   log(bg?'Code scan running in the background, between live readings…':'Scanning every module the dongle knows (about a minute)…');
-  let list;try{list=await job(()=>e.modules())}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
+  let list;try{list=await job(()=>e.modules(),'code scan: module list')}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
   const absent=new Set(ls.get('dakAbsent',[]));
   if(bg){const skip=list.filter(m=>absent.has(m.id));if(skip.length)log(`  Skipping ${skip.length} module(s) that never answer: ${skip.map(m=>O.modName(m.id)).join(', ')}`);list=list.filter(m=>!absent.has(m.id))}
   for(const m of list){
@@ -335,7 +361,7 @@ async function readCodesInn(quiet,bg){
    let r=null,err='';
    await job(async()=>{for(let t=0;t<2&&!(r&&r.ok)&&!(r&&!r.ok&&bg);t++){
     if(t){log(`  ${name}: trying once more`);try{await e.modules()}catch(x){}}
-    try{r=await e.moduleCodes(m)}catch(x){err=x.message}}});
+    try{r=await e.moduleCodes(m)}catch(x){err=x.message}}},'code scan: '+name);
    const row={name,status:'',codes:[]};scan.push(row);
    if(!r){row.status='timeout';log(`  ${name}: no reply (${err})`)}
    else if(!r.ok){row.status='absent';absent.add(m.id);log(`  ${name}: no answer (may not be on this truck)`)}
@@ -367,7 +393,7 @@ async function readCodes(quiet){
  log(`Codes: ${st.codes.stored.length} stored, ${st.codes.pending.length} pending, ${st.codes.perm.length} permanent`);
  if(!quiet)toast('Codes read');drawCodes();
 }
-async function readMonitors(){if(!st.elm)return;await job(async()=>{try{st.mon=O.monitors(await st.elm.send('0101',3000))}catch(e){log('Monitors: '+e.message)}});drawMon()}
+async function readMonitors(){if(!st.elm)return;await job(async()=>{try{st.mon=O.monitors(await st.elm.send('0101',3000))}catch(e){log('Monitors: '+e.message)}},'monitors');drawMon()}
 function drawCodes(){
  const c=st.codes;
  if(!c){$('codeList').innerHTML='';return}
@@ -407,15 +433,16 @@ const dur=ms=>{const s=Math.round(ms/1000);return s<60?s+' s':Math.floor(s/60)+'
 function csv(l){
  const head=['local time','time (UTC)','seconds',...l.keys.map(k=>K(k).label+(K(k).unit?' ('+K(k).unit+')':'')),'mark'];
  const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
- const marks=[...(l.marks||[])];
+ const marks=[...(l.marks||[])].sort((a,b)=>a.t-b.t);
  const rows=l.rows.map(r=>{const m=marks.length&&marks[0].t<=r[0]?marks.shift().note:'';return [loc(r[0]),new Date(r[0]).toISOString(),((r[0]-l.start)/1000).toFixed(1),...r.slice(1).map((v,i)=>v==null?'':typeof v==='number'?v.toFixed(Math.max(K(l.keys[i]).dp??0,1)):v),m]});
  head.push('odometer (mi)');rows.forEach((r,i)=>r.push(i===0&&l.odo?l.odo:''));
- return [head,...rows].map(r=>r.map(x=>q(String(x))).join(',')).join('\n');
+ const pre=summary(l,true).split('\n').map(x=>'# '+x).join('\n');
+ return pre+'\n# ---- recorded data below ----\n'+[head,...rows].map(r=>r.map(x=>q(String(x))).join(',')).join('\n');
 }
 // Same data as the CSV plus what each value is, the codes and the test results, for tools and for Claude.
 function json(l){
  const sens=l.keys.map(k=>{const p=K(k);return {key:k,pid:p.pid,label:p.label,unit:p.unit,kind:p.kind,formula:p.formula,source:p.src}});
- const marks=l.marks||[];
+ const marks=(l.marks||[]).slice().sort((a,b)=>a.t-b.t);
  return JSON.stringify({format:'dakota-live-data log v1',vehicle:'2008 Dodge Dakota 4.7L V8',name:l.name,
   start_local:loc(l.start),start_utc:new Date(l.start).toISOString(),end_utc:new Date(l.end||l.start).toISOString(),
   odometer_mi:l.odo||null,demo:!!l.demo,
@@ -424,25 +451,37 @@ function json(l){
   rows:l.rows.map(r=>{const o={t:loc(r[0]),s:+((r[0]-l.start)/1000).toFixed(1)};r.slice(1).forEach((v,i)=>{if(v!=null)o[l.keys[i]]=v});return o}),
   marks:marks.map(m=>({t:loc(m.t),s:+((m.t-l.start)/1000).toFixed(1),note:m.note})),
   codes:l.codes||null,monitors:l.mon||null,
-  battery_checks:ls.get('dakBatt',[]).slice(-3),alternator_tests:ls.get('dakAlt',[]).slice(-3)},null,1);
+  tests:l.tests||testsNow(),report:summary(l,true),connection_log:l.clog||logLines},null,1);
 }
 function loc(t){const d=new Date(t),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`}
 const fname=l=>'dakota-'+loc(l.start).slice(0,16).replace(' ','-').replace(':','')+'-'+l.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
-function summary(l){
- const pad=(s,n)=>String(s).padEnd(n),lines=[];
- lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:''));
- if(l){lines.push(`Log: ${l.name} · ${loc(l.start)}${l.odo?' · odometer '+l.odo.toLocaleString()+' mi':''} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
-  lines.push(pad('Sensor',30)+pad('min',10)+pad('avg',10)+'max');
-  l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);if(s.length)lines.push(pad(p.label,30)+[...new Set(s)].join(', '));return}
-   const d=p.dp??1;lines.push(pad(p.label+(p.unit?' '+p.unit:''),30)+pad(Math.min(...v).toFixed(d),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(d),10)+Math.max(...v).toFixed(d))});
-  if(l.marks&&l.marks.length){lines.push('');lines.push('Marked moments: '+l.marks.map(m=>`${m.note} at ${dur(m.t-l.start)} in`).join('; '))}}
+function testsNow(){return {battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null)}}
+function summary(l,full){
+ const pad=(s,n)=>String(s).padEnd(n),lines=[],f2=v=>v!=null?v.toFixed(2)+' V':'–';
+ lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:'')+' · page version 23');
+ if(l){lines.push(`Log: ${l.name} · ${loc(l.start)} to ${loc(l.end||Date.now())}${l.odo?' · odometer '+l.odo.toLocaleString()+' mi':''} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
+  lines.push(pad('Sensor',36)+pad('min',10)+pad('avg',10)+pad('max',10)+'readings');
+  l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);lines.push(pad(p.label,36)+(s.length?[...new Set(s)].join(', '):'no readings'));return}
+   const d=p.dp??1;lines.push(pad(p.label+(p.unit?' '+p.unit:''),36)+pad(Math.min(...v).toFixed(d),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(d),10)+pad(Math.max(...v).toFixed(d),10)+v.length)});
+  if(l.marks&&l.marks.length){lines.push('');lines.push('Marks and gaps: '+l.marks.slice().sort((a,b)=>a.t-b.t).map(m=>`${loc(m.t).slice(11)} ${m.note}`).join('; '))}}
  else{lines.push('Live readings right now'+(st.demo?' · DEMO DATA':''));lines.push('');active().forEach(k=>lines.push(pad(K(k).label,30)+fmt(k,st.vals[k])+' '+K(k).unit))}
  const c=(l&&l.codes)||st.codes,m=(l&&l.mon)||st.mon;
- lines.push('');if(c&&c.items)lines.push('All-module scan: '+(c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()+' ('+i.mod+')').join(', '):'no codes in any module'));lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
+ lines.push('');
+ if(c&&c.items){lines.push('All-module code scan'+(c.at?' at '+loc(c.at):'')+': '+(c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()+' ('+i.mod+')').join(', '):'no codes in any module'));
+  if(full&&c.scan)lines.push('Modules: '+c.scan.map(r=>`${r.name} = ${r.status==='clean'?'no codes':r.status==='codes'?r.codes.map(x=>x.d+' 0x'+x.status.toString(16).padStart(2,'0')).join(' '):r.status==='absent'?'did not answer':'timed out'}`).join('; '))}
+ lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
  if(m)lines.push('Check engine light: '+(m.mil?'ON':'off')+' · Monitors not ready: '+(m.list.filter(x=>x.status==='Not ready').map(x=>x.name).join(', ')||'none'));
- const bt=ls.get('dakBatt',[]).slice(-3);if(bt.length)lines.push('Battery checks: '+bt.map(r=>`${loc(r.at)} rest ${r.rest?.toFixed(2)} V, cranking low ${r.crank?.toFixed(2)} V, charging ${r.charge?.toFixed(2)} V`).join('; '));
+ const T=(l&&l.tests)||testsNow();
+ if(T.battery.length)lines.push('Battery checks: '+T.battery.map(r=>`${loc(r.at)} rest ${f2(r.rest)}, cranking low ${f2(r.crank)}, charging ${f2(r.charge)}`).join('; '));
+ if(T.alternator.length)lines.push('Alternator tests: '+T.alternator.map(r=>`${loc(r.at)} idle ${f2(r.idle)}, 2000 rpm ${f2(r.high)}, idle+load ${f2(r.load)}${r.verdict?' ('+r.verdict+')':''}`).join('; '));
+ if(full){
+  if(T.service_checks)lines.push(`Service checks ${loc(T.service_checks.at)}: `+T.service_checks.out.map(o=>`${o.name} ${o.text}${o.raw?' [raw '+o.raw+']':''}`).join('; '));
+  if(T.sweep)lines.push(`Sensor sweep ${loc(T.sweep.at)}: computer lists ${JSON.stringify(T.sweep.lists)}, ${T.sweep.read} sensors read`+(T.sweep.fails.length?', failures: '+T.sweep.fails.join('; '):''));
+  if(T.mode06)lines.push(`Mode 06 probe ${loc(T.mode06.at)}: ${T.mode06.answered?T.mode06.answered+' answers':'not passed by the dongle'}`);
+ }
  const notes=ls.get('dakNotes','');if(notes)lines.push('','My notes: '+notes);
- lines.push('','Question: anything here look off for this engine?');
+ if(full){const cl=(l&&l.clog)||logLines;if(cl.length){lines.push('','Connection and test log (last '+cl.length+' lines):',...cl)}}
+ else lines.push('','Question: anything here look off for this engine?');
  return lines.join('\n');
 }
 function download(name,text){const u=URL.createObjectURL(new Blob([text],{type:name.endsWith('.json')?'application/json':'text/csv'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}
@@ -538,5 +577,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 22. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 23. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }
