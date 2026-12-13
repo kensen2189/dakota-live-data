@@ -44,6 +44,21 @@ Confirmed from the code:
 
 Hypotheses: the Dec 12 7 PM `C2 06` answers came from asking while the dongle was busy or before its vehicle link settled. `61 [01]` might list items, or answer `C2 03`/`C2 04` on this firmware.
 
+### RS2 capture, Dec 12 2026 9:34 PM (Ken's phone, decoded privately)
+
+What RS2 sent and got on Ken's truck (read-only session: pair, live data, service checks, emissions monitors):
+
+- `AD E1` reply body = 32 bytes: `V01.00.18` padded to 16, then `V01.05.22` padded to 16. No database field. Bootloader 01.00.18, firmware 01.05.22, now confirmed from the raw bytes.
+- `AD E7` -> `DA E8 [25 04]`: product ID 0x0425.
+- Service checks, one item per `61` request:
+  - Brake `0x0419`, oil life `0x041D` and oil level `0x0437` each answered `00 00` (not supported). Oil life and oil level came after one or two `C3` keep-alives.
+  - Trans temp `0x042B` answered `25 00`, a reference the dongle hands back, not an echo. RS2 then sent `62 [25 00]` and got `C2 02` (no vehicle data). The dongle has a trans temp request for this truck, and the truck didn't answer it.
+  - Tire pressure `0x042F`: about 10 s of `C3` keep-alives, and no answer ever came. RS2 stopped waiting after about 6.5 s.
+  - There was no `C2 06` this time, and RS2 sent no retries.
+- Before the service checks RS2 read vehicle speed (PID 0D = 0) and battery (`3C 02` = 12.534 V).
+- Emissions Monitors used `AD 01` (vehicle data buffer, 2491 bytes) and `AD 3F` (`DA 40 [03 00 07 00 0A 00 00]`: zero codes in modes 03, 07 and 0A). There was no `AD 05`, which fits the firmware gate.
+- The firmware update link lives in RS2's side menu: tap the "SCAN TOOL PAIRED" row (the arrow expands it). It shows Serial #, Tool ID, Firmware, Bootloader and "Check for Updates" (dongles only). The update check itself is an internet call, not Bluetooth.
+
 Not done, on purpose: no spoofed tool IDs, no firmware changes, no pass-through switch (`AD EE`), and nothing sent to the truck from this research.
 
 So for trans temp, knock, line pressure and TCC slip there's still no documented path through the Maddox. Per-cylinder misfire counts (Mode 06) via `AD 05` are the one possible exception, untested and gated by firmware in RS2.
