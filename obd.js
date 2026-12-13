@@ -71,7 +71,9 @@ const META={
  '21':['status','256A+B km, shown in mi','Counter'],'31':['status','256A+B km, shown in mi','Counter'],'30':['status','A','Counter'],
  '42':['measured','(256A+B)/1000 V','Voltage the PCM sees']
 };
-PIDS.forEach(p=>{const m=META[p.pid]||['measured','',''];p.kind=m[0];p.formula=m[1];p.src=m[2]});
+// confirmed = listed by the truck and read with sensible values in real drives (Dec 2026); unsupported = not on this truck
+const UNSUP=new Set(['10','32']);
+PIDS.forEach(p=>{const m=META[p.pid]||['measured','',''];p.kind=m[0];p.formula=m[1];p.src=m[2];p.conf=UNSUP.has(p.pid)?'unsupported':'confirmed'});
 const BY_KEY={},BY_PID={};PIDS.forEach(p=>{BY_KEY[p.key]=p;BY_PID[p.pid]=p});
 
 const show=x=>JSON.stringify(x),hexs=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join(' ');
@@ -244,7 +246,7 @@ class ELM{
 const MODS={'1':'Engine computer (PCM)','3':'ABS brakes','4':'Airbags (ORC)','17':'Wireless control / tire pressure (WCM)','9':'Instrument cluster (CCN)','339':'Front control module (FCM)','8':'Audio amplifier? (AMP)','49':'Overhead module? (EOM)','11':'Hands-free module? (HFM)','178':'Radio?','306':'Central gateway?'};
 const modName=(id)=>MODS[String(id)]||('Module 0x'+id.toString(16).toUpperCase());
 class INN{
- constructor(t,log){this.t=t;this.log=log;this.kind='innova';this.raw=false;this.can=true;this.rx=[];this.need=0;this.w=null;this.q=Promise.resolve();this.onStream=null;this.vin='';this.fw='';
+ constructor(t,log){this.t=t;this.log=log;this.kind='innova';this.raw=false;this.can=true;this.rx=[];this.need=0;this.w=null;this.q=Promise.resolve();this.onStream=null;this.vin='';this.fw='';this.trace=[];this.stat={n:0,sum:0,max:0,timeouts:0};
   t.mode='resp';
   t.onData=(s,b)=>this.feed(b)}
  feed(b){
@@ -259,11 +261,13 @@ class INN{
    this.frame(this.rx.splice(0,tot));
   }
  }
+ tr(dir,f){if(dir==='rx'&&f[0]===0xdd&&f[1]===0xc3)return;this.trace.push(new Date().toLocaleTimeString()+(dir==='tx'?'  → ':'  ← ')+f.slice(0,40).map(hx).join(' ')+(f.length>40?' …('+f.length+' bytes)':''));if(this.trace.length>400)this.trace.shift()}
  frame(f){
+  this.tr('rx',f);
   const type=f[0],cmd=f[1],d=f.slice(4,f.length-1);
   if(this.raw)this.log('  ← '+(type===0xda?'DA':'DD')+' '+hx(cmd)+' ['+d.length+'] '+d.slice(0,24).map(hx).join(' ')+(d.length>24?' …':''));
   if(type===0xdd&&cmd===0xc3)return; // keep-alive while the dongle works
-  if(this.w&&this.w.want===cmd&&(!this.w.match||this.w.match({type,d}))){const w=this.w;this.w=null;clearTimeout(w.to);w.ok({type,d});return}
+  if(this.w&&this.w.want===cmd&&(!this.w.match||this.w.match({type,d}))){const w=this.w;this.w=null;clearTimeout(w.to);const lat=performance.now()-w.t0;this.stat.n++;this.stat.sum+=lat;if(lat>this.stat.max)this.stat.max=lat;w.ok({type,d});return}
   if(cmd===0x46&&type===0xda&&this.onStream){this.onStream(d);return}
   if(this.w&&this.w.want===cmd)this.log('  Ignored a late reply that belongs to an earlier request');
  }
@@ -271,8 +275,8 @@ class INN{
  cmd(c,data=[],ms=4000,want,match){
   const p=this.q.then(()=>new Promise((ok,bad)=>{
    const f=[0xad,c,data.length&255,...data];let s=0;for(const x of f)s+=x;f.push(s&255);
-   const to=setTimeout(()=>{this.w=null;bad(new Error('No Innova answer to '+hx(c)))},ms);
-   this.w={want:want===undefined?(c+1)&255:want,ok,to,match};
+   const to=setTimeout(()=>{this.w=null;this.stat.timeouts++;bad(new Error('No Innova answer to '+hx(c)))},ms);
+   this.w={want:want===undefined?(c+1)&255:want,ok,to,match,t0:performance.now()};this.tr('tx',f);
    if(this.raw)this.log('  → AD '+f.slice(1).map(hx).join(' '));
    this.t.writeBytes(f).catch(e=>{clearTimeout(to);this.w=null;bad(e)});
   }));

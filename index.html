@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=25">
+<link rel="stylesheet" href="style.css?v=26">
 </head>
 <body>
 <header>
@@ -94,9 +94,14 @@
  <div class="card batt" id="alt"><div><b>Alternator test</b> <span class="sub" id="altTxt">Engine running, in Park. Checks charging at idle, at 2,000 RPM, and at idle with the headlights and blower on, like RS2's alternator test.</span></div><button id="altBtn">Start alternator test</button></div>
  <div class="card batt" id="svc"><div><b>Service checks (RS2's)</b> <span class="sub" id="svcTxt">Asks the dongle the same questions RS2's Service Checks screen does: brake life, oil life, oil level, battery, transmission temp, tire pressure. RS2 got N/A for most on this truck.</span></div><button id="svcBtn">Run service checks</button></div>
  <div class="card batt" id="sweep"><div><b>Sensor sweep</b> <span class="sub" id="sweepTxt">Asks the engine computer for its own list of sensors (the standard way), then reads every one of them. Takes about a minute. Every answer and every failure goes in the test log.</span></div><button id="sweepBtn">Start sweep</button></div>
- <div class="card batt" id="m06"><div><b>Experimental: misfire counts (Mode 06)</b> <span class="sub" id="m06Txt">Tried Dec 12: the dongle answered with normal live data instead, so it does not pass Mode 06 and misfire counts are not reachable through it. The button is kept so it can be re-checked.</span></div><button id="m06Btn">Try Mode 06</button></div>
+ <div class="card batt" id="m06"><div><b>Experimental: misfire counts (Mode 06)</b> <span class="sub" id="m06Txt">Tried Dec 12: the dongle answered with normal live data instead, so Mode 06 does not get through with this command. Whether another dongle command can do it is still being researched.</span></div><button id="m06Btn">Try Mode 06</button></div>
+ <div class="card batt" id="tt"><div><b>Experimental: transmission temp (Chrysler 21 18)</b> <span class="sub" id="ttTxt">Asks for trans temp with a documented, read-only Chrysler request, through the same command the gauges use. It will probably come back as normal live data or a refusal. Engine running.</span></div><button id="ttBtn">Try trans temp</button></div>
  <h3 style="margin-top:18px">Test log</h3>
  <pre class="clog" id="tlog"></pre>
+ <h3 style="margin-top:18px">Developer: raw frames</h3>
+ <p class="sub">The last 400 frames sent to (→) and received from (←) the dongle, in hex. <span id="traceStats"></span></p>
+ <div class="row"><button id="traceBtn">Refresh</button><button id="traceCopy">Copy</button></div>
+ <pre class="clog" id="trace"></pre>
 </section>
 
 <section id="info">
@@ -135,7 +140,7 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=25"></script>
-<script src="app.js?v=25"></script>
-<script src="health.js?v=25"></script>
+<script src="obd.js?v=26"></script>
+<script src="app.js?v=26"></script>
+<script src="health.js?v=26"></script>
 </body></html>

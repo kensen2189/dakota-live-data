@@ -41,7 +41,7 @@ async function connect(T,opt={}){
  primeAlerts();st.busy=true;try{st.wl=await navigator.wakeLock.request('screen')}catch(e){}const tr=new T();let linked=null;setConn('Connecting…',false);
  try{
   await tr.open(log,(($('uuid').value||'').trim()?[$('uuid').value.trim().toLowerCase()]:[]));
-  tr.onClose=()=>{if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
+  tr.onClose=()=>{if(st.rec)(st.rec.marks=st.rec.marks||[]).push({t:Date.now(),note:'Bluetooth disconnected',gap:1});if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
   let elm=null;
   if(T===O.BLE&&!opt.brute&&!opt.elm){
    const inn=new O.INN(tr,log);inn.raw=$('rawChk').checked;
@@ -140,7 +140,7 @@ async function recStart(){
 }
 async function recStop(){
  const r=st.rec;st.rec=null;clearInterval(st.saveT);try{wake&&wake.release()}catch(e){}wake=null;
- if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.tests=testsNow();r.health=window.healthLines?healthLines():null;r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await db.put(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
+ if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.trace=st.elm&&st.elm.trace?st.elm.trace.slice(-200):null;r.tests=testsNow();r.health=window.healthLines?healthLines():null;r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await db.put(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
  drawRec();
 }
 // ---------- battery check ----------
@@ -291,9 +291,23 @@ async function m06Probe(){
   if(mid===0x00&&!got){tl('Mode 06: the dongle did not pass the first request, so the rest were skipped.');break}}}
  catch(x){tl('Mode 06: '+x.message)}
  $('m06Btn').disabled=false;
- ls.set('dakM06',{at:Date.now(),answered:got});$('m06Txt').textContent=got?`${got} answers came back. Send me the test log so I can decode them.`:'The dongle did not pass Mode 06. Misfire counts are not reachable through it.';
+ ls.set('dakM06',{at:Date.now(),answered:got});$('m06Txt').textContent=got?`${got} answers came back. Send me the test log so I can decode them.`:'The dongle answered with normal live data instead. Mode 06 does not get through with this command; whether another dongle command can do it is not known yet.';
 }
 $('m06Btn').addEventListener('click',m06Probe);
+// Experimental, read-only: Chrysler KWP service 21, local ID 18 (transmission temp on 2006-era Dakota PCMs, per OBDb captures),
+// sent through the same single-read command. Counts only if the reply echoes 61 18.
+async function ttProbe(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(!e.probe){toast('This needs the Maddox in Innova mode');return}
+ $('ttBtn').disabled=true;let txt;
+ await job(async()=>{try{const r=await e.probe(0x21,0x18,3000);const d=r.d;
+   const i=d.findIndex((x,k)=>x===0x61&&d[k+1]===0x18);
+   if(r.type===0xda&&i>=0&&d.length>=i+4){const f=((d[i+2]<<8|d[i+3])/64-40);txt=`Answered: about ${f.toFixed(0)} °F (raw ${r.raw}). Send me the log so I can double-check the decode.`}
+   else txt=`No: the reply ${r.type===0xda?'came back as normal live data (marked '+hx2(d[0]||0)+')':'was a refusal'}, raw ${r.raw}.`}
+  catch(x){txt='No answer: '+x.message}},'trans temp probe');
+ tl('Trans temp probe (21 18): '+txt);ls.set('dakTT',{at:Date.now(),text:txt});$('ttTxt').textContent=txt;$('ttBtn').disabled=false;
+}
+$('ttBtn').addEventListener('click',ttProbe);
 
 $('sweepBtn').addEventListener('click',pidSweep);setTimeout(drawBatt,0);
 function recKeys(){return O.PIDS.filter(p=>!st.sup||st.sup.has(p.pid)).map(p=>p.key)}
@@ -307,7 +321,8 @@ function showSaved(r){const s=$('saved');s.hidden=false;
 $('saved').addEventListener('click',async e=>{const b=e.target.closest('[data-sv]');if(!b)return;const l=st.lastLog;if(!l){toast('Open Logs to find it');return}
  if(b.dataset.sv==='odo'){const v=parseInt(($('odoIn').value||'').replace(/\D/g,''),10);if(!v){toast('Type the miles first');return}l.odo=v;ls.set('dakOdo',{mi:v,at:Date.now()});await db.put(l);b.closest('.odo').innerHTML='<span class="sub">Odometer saved: '+v.toLocaleString()+' mi</span>';toast('Odometer saved');return}
  if(b.dataset.sv==='share')share(l);else if(b.dataset.sv==='json'){download(fname(l).replace(/\.csv$/,'.json'),json(l));toast('Saved to Downloads')}else{download(fname(l),csv(l));toast('Saved to Downloads')}});
-function recRow(){const r=st.rec,now=Date.now(),prev=r.last||r.start-1000;r.rows.push([now,...r.keys.map(k=>(st.ts[k]||0)>prev?(st.vals[k]??null):null)]);r.last=now}
+function recRow(){const r=st.rec,now=Date.now(),prev=r.last||r.start-1000;
+ if(r.last&&now-r.last>5000&&!(r.marks||[]).some(m=>m.gap&&m.t>=r.last-1000))(r.marks=r.marks||[]).push({t:r.last,note:`no rows for ${Math.round((now-r.last)/1000)} s (cause unknown)`,gap:1});r.rows.push([now,...r.keys.map(k=>(st.ts[k]||0)>prev?(st.vals[k]??null):null)]);r.last=now}
 function defaultName(){const h=new Date().getHours();return (h<11?'Morning':h<17?'Afternoon':'Evening')+' drive'}
 function drawRec(){
  const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');$('recLbl').textContent=st.rec?'Stop recording':'Start recording';
@@ -446,7 +461,7 @@ function csv(l){
 }
 // Same data as the CSV plus what each value is, the codes and the test results, for tools and for Claude.
 function json(l){
- const sens=l.keys.map(k=>{const p=K(k);return {key:k,pid:p.pid,label:p.label,unit:p.unit,kind:p.kind,formula:p.formula,source:p.src}});
+ const sens=l.keys.map(k=>{const p=K(k);return {key:k,pid:p.pid,label:p.label,unit:p.unit,kind:p.kind,formula:p.formula,source:p.src,confidence:p.conf}});
  const marks=(l.marks||[]).slice().sort((a,b)=>a.t-b.t);
  return JSON.stringify({format:'dakota-live-data log v1',vehicle:'2008 Dodge Dakota 4.7L V8',name:l.name,
   start_local:loc(l.start),start_utc:new Date(l.start).toISOString(),end_utc:new Date(l.end||l.start).toISOString(),
@@ -456,14 +471,15 @@ function json(l){
   rows:l.rows.map(r=>{const o={t:loc(r[0]),s:+((r[0]-l.start)/1000).toFixed(1)};r.slice(1).forEach((v,i)=>{if(v!=null)o[l.keys[i]]=v});return o}),
   marks:marks.map(m=>({t:loc(m.t),s:+((m.t-l.start)/1000).toFixed(1),note:m.note})),
   codes:l.codes||null,monitors:l.mon||null,
-  tests:l.tests||testsNow(),health:l.health||null,report:summary(l,true),connection_log:l.clog||logLines},null,1);
+  tests:l.tests||testsNow(),health:l.health||null,report:summary(l,true),connection_log:l.clog||logLines,raw_frames:l.trace||null},null,1);
 }
 function loc(t){const d=new Date(t),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`}
 const fname=l=>'dakota-'+loc(l.start).slice(0,16).replace(' ','-').replace(':','')+'-'+l.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
-function testsNow(){return {battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null)}}
+function linkStats(){const e=st.elm;if(!e||!e.stat)return null;const s=e.stat;return {replies:s.n,avg_ms:s.n?Math.round(s.sum/s.n):null,max_ms:Math.round(s.max),timeouts:s.timeouts,checksum_errors:e.bad||0}}
+function testsNow(){return {link:linkStats(),battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null),trans_probe:ls.get('dakTT',null)}}
 function summary(l,full){
  const pad=(s,n)=>String(s).padEnd(n),lines=[],f2=v=>v!=null?v.toFixed(2)+' V':'–';
- lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:'')+' · page version 25');
+ lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:'')+' · page version 26');
  const hl=(l&&l.health)||(full&&window.healthLines?healthLines():null);if(full&&hl){lines.push('','TRUCK HEALTH',...hl,'')}
  if(l){lines.push(`Log: ${l.name} · ${loc(l.start)} to ${loc(l.end||Date.now())}${l.odo?' · odometer '+l.odo.toLocaleString()+' mi':''} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
   lines.push(pad('Sensor',36)+pad('min',10)+pad('avg',10)+pad('max',10)+'readings');
@@ -478,11 +494,13 @@ function summary(l,full){
  lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
  if(m)lines.push('Check engine light: '+(m.mil?'ON':'off')+' · Monitors not ready: '+(m.list.filter(x=>x.status==='Not ready').map(x=>x.name).join(', ')||'none'));
  const T=(l&&l.tests)||testsNow();
+ if(T.link)lines.push(`Bluetooth link: ${T.link.replies} replies, average ${T.link.avg_ms} ms, slowest ${T.link.max_ms} ms, ${T.link.timeouts} timeouts, ${T.link.checksum_errors} bad frames`);
  if(T.battery.length)lines.push('Battery checks: '+T.battery.map(r=>`${loc(r.at)} rest ${f2(r.rest)}, cranking low ${f2(r.crank)}, charging ${f2(r.charge)}`).join('; '));
  if(T.alternator.length)lines.push('Alternator tests: '+T.alternator.map(r=>`${loc(r.at)} idle ${f2(r.idle)}, 2000 rpm ${f2(r.high)}, idle+load ${f2(r.load)}${r.verdict?' ('+r.verdict+')':''}`).join('; '));
  if(full){
   if(T.service_checks)lines.push(`Service checks ${loc(T.service_checks.at)}: `+T.service_checks.out.map(o=>`${o.name} ${o.text}${o.raw?' [raw '+o.raw+']':''}`).join('; '));
   if(T.sweep)lines.push(`Sensor sweep ${loc(T.sweep.at)}: computer lists ${JSON.stringify(T.sweep.lists)}, ${T.sweep.read} sensors read`+(T.sweep.fails.length?', failures: '+T.sweep.fails.join('; '):''));
+  if(T.trans_probe)lines.push(`Trans temp probe ${loc(T.trans_probe.at)}: ${T.trans_probe.text}`);
   if(T.mode06)lines.push(`Mode 06 probe ${loc(T.mode06.at)}: ${T.mode06.answered?T.mode06.answered+' answers':'not passed by the dongle'}`);
  }
  const notes=ls.get('dakNotes','');if(notes)lines.push('','My notes: '+notes);
@@ -583,6 +601,20 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 25. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 26. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+// Screen off or app switched while recording: note it in the log, and take the wake lock back when the page returns.
+document.addEventListener('visibilitychange',async()=>{
+ const r=st.rec,now=Date.now();
+ if(document.hidden){if(r){st.hiddenAt=now;(r.marks=r.marks||[]).push({t:now,note:'page hidden (screen off or another app)',gap:1});db.put(r).catch(()=>{})}log('Page hidden');return}
+ if(r&&st.hiddenAt){(r.marks=r.marks||[]).push({t:now,note:`page back after ${Math.round((now-st.hiddenAt)/1000)} s`,gap:1})}st.hiddenAt=null;
+ log('Page visible again');
+ try{if(r&&(!wake||wake.released))wake=await navigator.wakeLock.request('screen');if(st.elm&&(!st.wl||st.wl.released))st.wl=await navigator.wakeLock.request('screen')}catch(e){log('Screen wake lock: '+e.message)}
+});
+// A recording that never got a Stop (page closed, phone killed Chrome) is still saved every 15 s. Finish it so it shows up whole.
+(async()=>{try{for(const l of await db.all()){if(l.end||!l.rows)continue;l.end=l.rows.length?l.rows[l.rows.length-1][0]:l.start;l.interrupted=true;l.name+=' (interrupted)';(l.marks=l.marks||[]).push({t:l.end,note:'recording interrupted here; recovered on the next visit',gap:1});await db.put(l);log('Recovered an interrupted recording: '+l.name);toast('Recovered an interrupted recording. It is under Logs.')}}catch(e){}})();
+// Developer view: raw frames to and from the dongle.
+function drawTrace(){const e=st.elm;$('trace').textContent=e&&e.trace?(e.trace.length?e.trace.join('\n'):'Nothing sent yet.'):'Connect in Innova mode to see raw frames. (With an ELM327 adapter, turn on raw logging under Connect.)';const s=linkStats();$('traceStats').textContent=s?`${s.replies} replies · average ${s.avg_ms} ms · slowest ${s.max_ms} ms · ${s.timeouts} timeouts · ${s.checksum_errors} bad frames`:''}
+$('traceBtn').addEventListener('click',drawTrace);
+$('traceCopy').addEventListener('click',async()=>{drawTrace();try{await navigator.clipboard.writeText($('trace').textContent);toast('Raw frames copied')}catch(e){toast('Copy not allowed here')}});
 window.APP={st,ls,loc,esc,job,log};
 }

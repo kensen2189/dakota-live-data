@@ -4,7 +4,7 @@
 (()=>{
 const {st,ls,loc,esc,job,log}=window.APP;
 const HV={};             // last timestamp used per sensor, so each reading is counted once
-const H={o2:{b1:[],b1d:[],b2:[],b2d:[]},vac:[],mapIdle:[],idle:[],dips:[],ect:{first:null,firstRun:null,warmRun:null,minWarmMoving:null,max:null},mpg:{gal:0,mi:0,secs:0,inst:null},status:null,since:Date.now()};
+const H={clSecs:0,o2:{b1:[],b1d:[],b2:[],b2d:[]},vac:[],mapIdle:[],idle:[],dips:[],ect:{first:null,firstRun:null,warmRun:null,minWarmMoving:null,max:null},mpg:{gal:0,mi:0,secs:0,inst:null},status:null,since:Date.now()};
 window.H=H;
 const fresh=(k,ms=6000)=>st.ts[k]&&Date.now()-st.ts[k]<ms;
 const isNew=k=>{if(!st.ts[k]||st.ts[k]===HV[k])return false;HV[k]=st.ts[k];return true};
@@ -26,14 +26,14 @@ function tick(){
  if(!run)return;
  // catalyst: in closed loop and warm, compare how much the upstream and downstream O2 sensors move
  const closed=fresh('fss',30000)?/^Closed/.test(v('fss')):true;
- if(warm&&closed&&v('ect')>=175){
+ if(warm&&closed&&v('ect')>=175){H.clSecs++;
   [['o2b1','b1'],['o2b1s2','b1d'],['o2b2','b2'],['o2b2s2','b2d']].forEach(([k,a])=>{if(isNew(k)&&typeof v(k)==='number')push(H.o2[a],v(k),120)})}
  // idle: in Park or stopped, warm, foot off the gas
  const offGas=fresh('app',8000)?v('app')<3:(fresh('rtps',8000)?v('rtps')<5:true);
  if(warm&&stopped&&offGas&&rpm<1100){
   if(isNew('rpm')){const m=H.idle.length>=8?med(H.idle):null;push(H.idle,rpm,120);
    if(m&&(rpm<m-120||rpm<500))push(H.dips,{t:now,rpm:Math.round(rpm),med:Math.round(m)},50)}
-  if(isNew('map')){const baro=fresh('baro',600000)?v('baro'):96;push(H.vac,baro-v('map'),60);push(H.mapIdle,v('map'),60)}}
+  if(isNew('map')){const hb=fresh('baro',1800000);H.baroSrc=hb?'measured '+Math.round(v('baro'))+' kPa':'assumed 96 kPa (not read yet)';push(H.vac,(hb?v('baro'):96)-v('map'),60);push(H.mapIdle,v('map'),60)}}
  // fuel use estimate (speed-density): air mass from MAP, RPM and intake temp on a 4.7 L engine, at 85% volumetric efficiency
  if(fresh('map',5000)&&fresh('spd',5000)){
   const T=(fresh('iat',60000)?(v('iat')-32)*5/9:30)+273.15,lam=fresh('lam',60000)&&v('lam')>0.6?v('lam'):1;
@@ -60,26 +60,27 @@ function verdicts(){
  else{const p=[];let s='good';
   if(e.warmRun!=null)p.push(`warmed to 190°F in ${f1(e.warmRun/60)} min`);
   if(e.max<185){s='wait';p.push(`still warming, ${Math.round(e.max)}°F so far`)}
+  else if(e.minWarmMoving==null&&e.max<=230){s='wait';p.push('needs a few minutes above 25 mph to check it stays warm')}
   else p.push(`highest ${Math.round(e.max)}°F`);
   if(e.minWarmMoving!=null){p.push(`lowest while driving ${Math.round(e.minWarmMoving)}°F`);if(e.minWarmMoving<180)s='watch'}
   if(e.max>230)s='bad';
   if(e.warmRun!=null&&e.warmRun>900&&s==='good')s='watch';
   out.push(['Thermostat',s,p.join(', ')+(s==='watch'&&e.minWarmMoving<180?'. Dropping below 180°F at speed can mean it is stuck open':s==='bad'?'. Running hot':'')])}
  // catalyst
- const cat=(u,d,n)=>{if(u.length<15||d.length<15)return [`Catalyst bank ${n}`,'wait',`Needs a few minutes warm, in closed loop (${Math.min(u.length,d.length)} of 15 readings)`];
+ const cat=(u,d,n)=>{if(u.length<40||d.length<40||H.clSecs<300)return [`Catalyst bank ${n}`,'wait',`Needs at least 5 minutes warm in closed loop and 40 readings from each O2 sensor (so far ${Math.floor(H.clSecs/60)} min, ${Math.min(u.length,d.length)} readings)`];
   const su=sd(u),sdn=sd(d),r=sdn/Math.max(su,0.01),md=mean(d);
-  const s=r<0.5&&md>0.45?'good':r<0.8?'watch':'bad';
-  return [`Catalyst bank ${n}`,s,`upstream O2 swings ${f2(su)} V, downstream ${f2(sdn)} V (ratio ${f2(r)}), downstream average ${f2(md)} V. ${s==='good'?'Downstream stays steady, so the converter is storing oxygen':s==='watch'?'Downstream moves more than ideal':'Downstream follows upstream, so the converter may be weak'}`]};
+  const s=r<0.5&&md>0.45?'good':'watch'; // a proxy can't prove a bad converter; a P0420/P0430 code would
+  return [`Catalyst bank ${n}`,s,`upstream O2 swings ${f2(su)} V, downstream ${f2(sdn)} V (ratio ${f2(r)}), downstream average ${f2(md)} V. ${s==='good'?'Downstream stays steady, so the converter is storing oxygen':s==='watch'?'Downstream moves more than ideal. Worth watching over more drives':''}. This is a rough check from slow samples; the engine computer's own catalyst monitor and codes P0420/P0430 are the real test`]};
  out.push(cat(o.b1,o.b1d,1),cat(o.b2,o.b2d,2));
  // vacuum
- if(H.vac.length<8)out.push(['Idle vacuum','wait','Needs a warm idle, stopped, foot off the gas']);
+ if(H.vac.length<5)out.push(['Idle vacuum','wait','Needs a warm idle, stopped, foot off the gas']);
  else{const kp=med(H.vac),inhg=kp*0.2953,fl=sd(H.mapIdle);
-  const s=inhg>=17&&fl<2?'good':inhg>=15?'watch':'bad';
-  out.push(['Idle vacuum',s,`about ${f1(inhg)} inHg (${Math.round(kp)} kPa below outside air), steadiness ±${f1(fl)} kPa. ${s==='good'?'Healthy':inhg<15?'Low vacuum can mean a vacuum leak, late timing or worn rings':'Slightly low or unsteady'}`])}
+  const s=H.vac.length<20?'wait':inhg>=17&&fl<2?'good':'watch';
+  out.push(['Idle vacuum',s,`about ${f1(inhg)} inHg (${Math.round(kp)} kPa below outside air), steadiness ±${f1(fl)} kPa, outside pressure ${H.baroSrc}. ${s==='wait'?'Needs 20 idle readings, '+H.vac.length+' so far':s==='good'?'Healthy':inhg<15?'Low. Can mean a vacuum leak, late timing or worn rings; confirm with a real vacuum gauge':'Slightly low or unsteady'}`])}
  // idle quality
- if(H.idle.length<10)out.push(['Idle quality','wait','Needs a warm idle, stopped, foot off the gas']);
- else{const m=med(H.idle),n=H.dips.length,s=n===0?'good':n<=2?'watch':'bad';
-  out.push(['Idle quality',s,`idle about ${Math.round(m)} rpm, ${n} dip${n===1?'':'s'} of 120+ rpm${n?' (latest '+loc(H.dips[n-1].t).slice(11)+' at '+H.dips[n-1].rpm+' rpm)':''}. RPM is read every few seconds, so short stumbles can be missed`])}
+ if(H.idle.length<30)out.push(['Idle quality','wait','Needs a warm idle, stopped, foot off the gas']);
+ else{const m=med(H.idle),n=H.dips.length,s=n===0?'good':'watch';
+  out.push(['Idle quality',s,`idle about ${Math.round(m)} rpm, ${n} dip${n===1?'':'s'} of 120+ rpm${n?' (latest '+loc(H.dips[n-1].t).slice(11)+' at '+H.dips[n-1].rpm+' rpm)':''}. RPM is read every few seconds, so short stumbles can be missed, and a smooth idle does not rule out misfires (the Monitors page shows the engine computer's misfire monitor)`])}
  // fuel economy
  if(H.mpg.mi<0.5)out.push(['Fuel economy (estimate)','wait','Needs half a mile of driving with manifold pressure and speed being read']);
  else out.push(['Fuel economy (estimate)','info',`about ${f1(H.mpg.mi/H.mpg.gal)} mpg over ${f1(H.mpg.mi)} mi. Estimated from airflow, not measured. Could be off by 15%`]);
@@ -90,8 +91,8 @@ function verdicts(){
  return out;
 }
 window.healthNow=()=>verdicts().map(([n,s,t])=>({name:n,status:s,text:t}));
-window.healthLines=()=>verdicts().map(([n,s,t])=>`${n}: ${{good:'OK',watch:'WATCH',bad:'PROBLEM',wait:'not enough data yet',info:''}[s]}${s==='info'?'':' · '}${t}`);
-const lab={good:'OK',watch:'Watch',bad:'Problem',wait:'Waiting',info:'Info'};
+window.healthLines=()=>verdicts().map(([n,s,t])=>`${n}: ${{good:'OK',watch:'WATCH',bad:'PROBLEM',wait:'NOT ENOUGH DATA',info:''}[s]}${s==='info'?'':' · '}${t}`);
+const lab={good:'OK',watch:'Watch',bad:'Problem',wait:'Not enough data',info:'Info'};
 function draw(){const el=document.getElementById('health');if(!el||document.hidden)return;
  el.innerHTML=`<div class="row" style="justify-content:space-between"><h2 style="margin:0">Truck health</h2><span class="sub">${st.rec?'Recording, so every sensor is being read':'Fills in fastest while recording'}</span></div>`+
   verdicts().map(([n,s,t])=>`<div class="hrow"><span class="hpill h-${s}">${lab[s]}</span><b>${esc(n)}</b><span class="sub">${esc(t)}</span></div>`).join('')}

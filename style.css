@@ -126,7 +126,7 @@ textarea{resize:vertical}
 .k-commanded{background:#a8722b33;color:#f0b46f}.k-status{background:#88888833;color:#bbb}
 .kindkey{margin:10px 0 4px}
 
-.health .hrow{display:grid;grid-template-columns:76px 1fr;gap:2px 10px;padding:8px 0;border-top:1px solid #8883}
+.health .hrow{display:grid;grid-template-columns:92px 1fr;gap:2px 10px;padding:8px 0;border-top:1px solid #8883}
 .health .hrow .sub{grid-column:2}
 .hpill{grid-row:span 2;align-self:start;text-align:center;font-size:12px;font-weight:700;padding:3px 0;border-radius:8px}
 .h-good{background:#1f6f4a33;color:#3fbf7f}.h-watch{background:#a8722b33;color:#e0a050}.h-bad{background:#c0303033;color:#e05555}
