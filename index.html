@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=29">
+<link rel="stylesheet" href="style.css?v=30">
 </head>
 <body>
 <header>
@@ -25,7 +25,7 @@
 <section id="dash">
  <div class="card rec">
   <button class="recbtn idle" id="recBtn" aria-label="Start recording"><i></i><span id="recLbl">Start recording</span></button>
-  <div><div class="big" id="clock">00:00</div><div class="sub" id="recTxt">Connect to the truck, then tap Start recording</div></div>
+  <div><label class="sub" style="display:block;margin-bottom:4px">Profile <select id="prof"><option value="all">Comprehensive (every sensor)</option><option value="idle">Rough idle</option><option value="fuel">Fuel system</option><option value="cold">Cold start</option><option value="elec">Electrical</option><option value="hwy">Highway economy</option><option value="trans">Transmission (engine side only)</option></select></label><div class="big" id="clock">00:00</div><div class="sub" id="recTxt">Connect to the truck, then tap Start recording</div></div>
   <div class="side row"><button id="markBtn">Mark this moment</button><button class="pri" data-go="ask">Ask Claude</button></div>
  </div>
  <div class="card saved" id="saved" hidden></div>
@@ -151,7 +151,7 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=29"></script>
-<script src="app.js?v=29"></script>
-<script src="health.js?v=29"></script>
+<script src="obd.js?v=30"></script>
+<script src="app.js?v=30"></script>
+<script src="health.js?v=30"></script>
 </body></html>

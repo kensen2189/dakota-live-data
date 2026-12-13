@@ -75,6 +75,14 @@ test('OEM values: 10-byte records of LE16 id + LE double, named from RS2 list',(
  const v=inn.oemVals(d)[0];assert.strictEqual(v.id,1067);assert.strictEqual(v.value,32.5);assert.strictEqual(v.name,'Transmission fluid temp')});
 test('C2 06 is retried twice, then reported as not ready',async()=>{const p=page();const inn=Object.create(p.O.INN.prototype);let n=0;
  inn.cmd=async()=>{n++;return {type:0xdd,d:[0xc2,0x06]}};const r=await inn.svc(0x2b);assert.strictEqual(n,3);assert.match(r.text,/not ready/)});
+test('trans temp definitions stay separate: each checks its own echo and uses its own formula',()=>{const p=page();const E=id=>p.O.ENH.find(d=>d.id===id);
+ const a=p.O.decodeEnh(E('tt_7e1_2118'),['61 18 1E 78 04']);assert.ok(a.ok);assert.strictEqual(+a.value.toFixed(1),81.9);
+ const b=p.O.decodeEnh(E('tt_7e0_2118'),['61 18 1E 78 04']);assert.strictEqual(+b.value.toFixed(1),121.9);
+ const c=p.O.decodeEnh(E('tt_7e1_2172'),['61 18 1E 78 04']);assert.ok(!c.ok,'a 21 18 reply must not decode as 21 72');
+ const d=p.O.decodeEnh(E('tt_7e1_2172'),['61 72 1E']);assert.ok(!d.ok&&/too short/.test(d.err));
+ const n=p.O.decodeEnh(E('tt_7e1_2172'),['7F 21 12']);assert.ok(!n.ok&&/sub-function not supported/.test(n.err));
+ assert.strictEqual(new Set(p.O.ENH.map(d=>d.id)).size,p.O.ENH.length)});
+test('multi-frame ELM replies are joined',()=>{const p=page();assert.deepStrictEqual(Array.from(p.O.isoTpBytes(['00B','0: 46 A2 0C 24 00','1: 03 00 00 FF FF'])),[0x46,0xa2,0x0c,0x24,0,3,0,0,0xff,0xff])});
 // --- Innova frame reassembly from captured replies ---
 test('frames split across notifications are reassembled, bad checksum resyncs',()=>{const p=page();
  const got=[];const inn=new p.O.INN({writeBytes:async()=>{}},()=>{});inn.frame=f=>got.push(f.slice());

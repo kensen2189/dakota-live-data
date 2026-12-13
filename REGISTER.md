@@ -77,6 +77,24 @@ Codes come through the dongle's 0x80 tunnel (read with fn 65 sub 05, erase with 
 | 0x153 | FCM (front control module) | High |
 | 0x08, 0x31, 0x0B, 0xB2, 0x132 | Unknown, shown with "?" | Low. Not named in the capture. 0xB2 reported B1051 |
 
+## Enhanced reads (ELM327/STN adapters only, all UNCONFIRMED)
+
+Read-only service 21/22 requests sent to one module. They need an ELM327-type adapter such as an OBDLink CX; the Maddox can't send them. Each entry has its own address, echo check, byte count and formula, and they are never merged. None has been read on this truck yet.
+
+| Name | Address | Request | Expected echo | Formula | Units | Source |
+|---|---|---|---|---|---|---|
+| Trans temp, 7E1 21 72 | 7E1 | 2172 | 6172 | (256A+B)/64 | °F | ScanGauge X-Gauge list, entry for the 545RFE 2007-2010 |
+| Trans temp, 7E1 21 18 | 7E1 | 2118 | 6118 | (256A+B)/64 - 40 | °F | OBDb, real reply from a 2006 Dakota (61 18 1E 78 04 = 81.9 °F) |
+| Trans temp, 7E0 21 18 | 7E0 | 2118 | 6118 | (256A+B)/64 | °F | OBDb listing as reviewed by Ken and ChatGPT (engine-side address) |
+| Trans temp, 7E0 22 B0 10 | 7E0 | 22B010 | 62B010 | (256A+B)/64 | °F | ScanGauge X-Gauge list, 2007-2011 Wrangler 3.8L (same PCM family) |
+| Knock item, 7E0 22 01 AE | 7E0 | 2201AE | 6201AE | raw only (scaling not sourced) | – | OBDb pooled Chrysler list (grade C) |
+| Knock item, 7E0 22 01 A9 | 7E0 | 2201A9 | 6201A9 | raw only (scaling not sourced) | – | OBDb pooled Chrysler list (grade C) |
+| Knock item, 7E0 22 01 AA | 7E0 | 2201AA | 6201AA | raw only (scaling not sourced) | – | OBDb pooled Chrysler list (grade C) |
+| Line pressure item, 7E1 21 17 | 7E1 | 2117 | 6117 | raw only (scaling not sourced) | – | OBDb pooled Chrysler list (grade C) |
+| Converter slip item, 7E0 22 B0 28 | 7E0 | 22B028 | 62B028 | raw only (scaling not sourced) | – | OBDb pooled Chrysler list (grade C) |
+
+Wanted, but no sourced request exists yet: Desired idle RPM, Commanded vs actual gear, Input and output shaft speed, Engine oil pressure and temperature, Individual wheel speeds, A/C refrigerant pressure.
+
 ## RS2 service checks (AD 61 [id 04], then AD 62)
 
 | Check | ID | Truck's answer (Dec 12 2026) |

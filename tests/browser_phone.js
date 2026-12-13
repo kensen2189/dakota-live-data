@@ -10,7 +10,7 @@ await p.addScriptTag({content:fs.readFileSync(require('path').join(__dirname,'fa
 await p.evaluate(()=>location.hash='setup');await p.click('#bleBtn');await p.waitForTimeout(4000);
 await p.evaluate(()=>location.hash='dash');await p.waitForTimeout(500);
 await p.screenshot({path:'/tmp/p1.png'});
-await p.click('#recBtn');await p.waitForTimeout(45000);await p.screenshot({path:'/tmp/p2.png'});
+await p.selectOption('#prof','idle');await p.click('#recBtn');await p.waitForTimeout(45000);await p.screenshot({path:'/tmp/p2.png'});
 await p.click('#recBtn');await p.waitForTimeout(800);await p.screenshot({path:'/tmp/p3.png'});
 const [dl]=await Promise.all([p.waitForEvent('download'),p.click('[data-sv="csv"]')]);const fp=await dl.path();fs.copyFileSync(fp,'/tmp/out.csv');const t=fs.readFileSync(fp,'utf8').split('\n');
 console.log('CSV rows',t.length-1);console.log(t[0]);console.log(t[t.length-1]);

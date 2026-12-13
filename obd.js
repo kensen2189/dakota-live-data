@@ -192,6 +192,12 @@ class ELM{
   }
   L('Brute force tried every way and none kept the dongle talking.');return null;
  }
+ // Enhanced read: point the request at one module (ATSH), read, then point back at everyone (ATSH7DF).
+ async enh(def){try{await this.send('ATSH'+def.hdr,2000);const lines=await this.send(def.req,4000);return {...decodeEnh(def,lines),lines}}
+  finally{try{await this.send('ATSH7DF',2000)}catch(e){}}}
+ // Mode 06 on an ELM327/STN adapter: misfire monitors A1-A9 one at a time, standard J1979 records.
+ async mode06(){const body=[];const raws=[];for(let m=0xa1;m<=0xa9;m++){try{const l=await this.send('06'+hex(m,1),5000);const b=isoTpBytes(l);raws.push(hex(m,1)+': '+l.join(' '));if(b[0]===0x46)body.push(...b)}catch(e){raws.push(hex(m,1)+': '+e.message)}}
+  return {type:body.length?0xda:0xdd,d:body.length?body:[0xc2,0x04],raw:raws.join(' | ')}}
  async init(){
   const L=this.log,info={};
   const tryc=async(c,ms=2500)=>{try{return await this.send(c,ms)}catch(e){return null}};
@@ -223,6 +229,8 @@ class ELM{
    else L(c+' → '+r.join(' '));
   }
   try{info.adapter=(await this.send('ATI')).join(' ');L('Adapter says: '+info.adapter)}catch(e){}
+  // OBDLink adapters use an STN chip; STI names it (read-only). Others just answer "?".
+  try{const s=(await this.send('STI',2000)).join(' ');if(/STN/i.test(s)){this.stn=s;info.adapter+=' · '+s;L('STN chip: '+s)}}catch(e){}
   try{info.battery=(await this.send('ATRV')).join(' ');L('Battery at the plug: '+info.battery)}catch(e){}
   L('Talking to the truck (first time can take 10 seconds)…');
   const sup=new Set();
@@ -467,6 +475,46 @@ const DTC_AREA=d=>{const k=d[0],n=parseInt(d.slice(1,3),10);
  if(d[1]==='1'||d[1]==='3')return 'Manufacturer-specific engine or transmission code';
  const m={0:'Fuel and air metering',1:'Fuel and air metering',2:'Fuel injectors',3:'Ignition or misfire',4:'Emissions controls',5:'Speed, idle and auxiliary inputs',6:'Engine computer and outputs',7:'Transmission',8:'Transmission',9:'Transmission'};
  return m[parseInt(d[2],10)]||'Engine';};
+// ---------- enhanced (manufacturer) reads: a reviewed, read-only register ----------
+// Only services 21 (read by local id) and 22 (read by data id), sent to one module with ATSH. ELM327/STN adapters only (e.g. OBDLink CX).
+// Every entry stays "unconfirmed" until it has given a sensible value on Ken's own 2008 Dakota. Entries are never merged:
+// each has its own address, request, expected echo, byte count and formula.
+const ENH=[
+ {id:'tt_7e1_2172',group:'Transmission temp',name:'Trans temp, 7E1 21 72',hdr:'7E1',req:'2172',echo:'6172',bytes:2,f:(a,b)=>(a*256+b)/64,formula:'(256A+B)/64',unit:'°F',
+  src:'ScanGauge X-Gauge list, entry for the 545RFE 2007-2010'},
+ {id:'tt_7e1_2118',group:'Transmission temp',name:'Trans temp, 7E1 21 18',hdr:'7E1',req:'2118',echo:'6118',bytes:2,f:(a,b)=>(a*256+b)/64-40,formula:'(256A+B)/64 - 40',unit:'°F',
+  src:'OBDb, real reply from a 2006 Dakota (61 18 1E 78 04 = 81.9 °F)'},
+ {id:'tt_7e0_2118',group:'Transmission temp',name:'Trans temp, 7E0 21 18',hdr:'7E0',req:'2118',echo:'6118',bytes:2,f:(a,b)=>(a*256+b)/64,formula:'(256A+B)/64',unit:'°F',
+  src:'OBDb listing as reviewed by Ken and ChatGPT (engine-side address)'},
+ {id:'tt_7e0_22b010',group:'Transmission temp',name:'Trans temp, 7E0 22 B0 10',hdr:'7E0',req:'22B010',echo:'62B010',bytes:2,f:(a,b)=>(a*256+b)/64,formula:'(256A+B)/64',unit:'°F',
+  src:'ScanGauge X-Gauge list, 2007-2011 Wrangler 3.8L (same PCM family)'},
+ {id:'knock_01ae',group:'Knock',name:'Knock item, 7E0 22 01 AE',hdr:'7E0',req:'2201AE',echo:'6201AE',bytes:0,formula:'raw only (scaling not sourced)',unit:'',src:'OBDb pooled Chrysler list (grade C)'},
+ {id:'knock_01a9',group:'Knock',name:'Knock item, 7E0 22 01 A9',hdr:'7E0',req:'2201A9',echo:'6201A9',bytes:0,formula:'raw only (scaling not sourced)',unit:'',src:'OBDb pooled Chrysler list (grade C)'},
+ {id:'knock_01aa',group:'Knock',name:'Knock item, 7E0 22 01 AA',hdr:'7E0',req:'2201AA',echo:'6201AA',bytes:0,formula:'raw only (scaling not sourced)',unit:'',src:'OBDb pooled Chrysler list (grade C)'},
+ {id:'line_2117',group:'Transmission',name:'Line pressure item, 7E1 21 17',hdr:'7E1',req:'2117',echo:'6117',bytes:0,formula:'raw only (scaling not sourced)',unit:'',src:'OBDb pooled Chrysler list (grade C)'},
+ {id:'tcc_b028',group:'Transmission',name:'Converter slip item, 7E0 22 B0 28',hdr:'7E0',req:'22B028',echo:'62B028',bytes:0,formula:'raw only (scaling not sourced)',unit:'',src:'OBDb pooled Chrysler list (grade C)'}
+];
+// Wanted, but no sourced request exists yet. Listed so the page says so instead of guessing.
+const ENH_MISSING=['Desired idle RPM','Commanded vs actual gear','Input and output shaft speed','Engine oil pressure and temperature','Individual wheel speeds','A/C refrigerant pressure'];
+const NRC={0x10:'general reject',0x11:'service not supported',0x12:'sub-function not supported',0x13:'wrong length',0x22:'conditions not correct',0x31:'request out of range',0x33:'security access denied',0x78:'response pending'};
+// Read one register entry. Validates the echo and length for that entry alone, then applies that entry's formula alone.
+function decodeEnh(def,lines){
+ const bytes=isoTpBytes(lines),hx=bytes.map(x=>hex(x,1)).join(''),raw=bytes.map(x=>hex(x,1)).join(' ');
+ if(!bytes.length)return {ok:false,raw:lines.join(' | '),err:'no data'};
+ if(bytes[0]===0x7f)return {ok:false,raw,err:'negative reply: '+(NRC[bytes[2]]||'code '+hex(bytes[2]||0,1))};
+ if(!hx.startsWith(def.echo))return {ok:false,raw,err:'reply does not echo '+def.echo};
+ const d=bytes.slice(def.echo.length/2);
+ if(!def.bytes)return {ok:true,raw,data:d,value:null};
+ if(d.length<def.bytes)return {ok:false,raw,err:'too short: need '+def.bytes+' data bytes after '+def.echo};
+ return {ok:true,raw,data:d,value:def.f(...d.slice(0,def.bytes))};
+}
+// ELM327 CAN replies with headers off: single frame "61 18 1E 78", or multi-frame "00E" then "0: 46 ..." "1: ...".
+function isoTpBytes(lines){const out=[];let multi=false;
+ for(let l of lines){l=l.replace(/\s/g,'').toUpperCase();if(/^(NODATA|\?|STOPPED|CANERROR|BUSINIT|UNABLE|ERROR)/.test(l))continue;
+  if(/^[0-9A-F]{3}$/.test(l)){multi=true;continue}
+  const m=l.match(/^([0-9A-F]):([0-9A-F]+)$/);if(m)l=m[2];else if(multi&&/^[0-9A-F]:/.test(l))continue;
+  if(!/^[0-9A-F]+$/.test(l)||l.length%2)continue;for(let i=0;i<l.length;i+=2)out.push(parseInt(l.slice(i,i+2),16))}
+ return out}
 // Modules the page never erases. ORC = airbag control module.
 const NO_ERASE=new Set([4]);
 // Dongle status replies (DD C2 xx), as the RS2 app names them. Only 04 means "not supported"; the others can be temporary.
@@ -489,6 +537,7 @@ const INN_OK={
  0x61:d=>d.length===2,0x62:d=>d.length===2 // OEM item lookup/read, one LE16 id
 };
 // ELM327: only these AT commands (no ATPP, which writes the adapter's memory), and read-only OBD services with exact lengths.
+const ST_OK=/^ST(I|DI)$/;
 const AT_OK=/^AT(Z|WS|I|@1|RV|DP|DPN|E[01]|L[01]|S[01]|H[01]|SP[0-9A-C]|TP[0-9A-C]|ST[0-9A-F]{2}|AT[0-2]|SH[0-9A-F]{3}|SH[0-9A-F]{6}|CRA|CRA[0-9A-F]{3}|AR|D|CAF[01])$/;
 function checkTest(text){
  const t=text.trim();
@@ -500,7 +549,7 @@ function checkTest(text){
   if(!INN_OK[c]||!INN_OK[c](d))return {ok:false,why:'Command '+hex(c,1)+' with these bytes is not on the read-only list'};
   return {ok:true,inn:{c,d}}}
  const u=t.replace(/\s/g,'').toUpperCase();
- if(AT_OK.test(u))return {ok:true};
+ if(AT_OK.test(u)||ST_OK.test(u))return {ok:true};
  if(/^01([0-9A-F]{2}){1,6}$|^02[0-9A-F]{2}0[0-9A-F]$|^(03|07|0A)$|^09[0-9A-F]{2}$|^06[0-9A-F]{2}$|^21[0-9A-F]{2}$|^22[0-9A-F]{4}$/.test(u))return {ok:true};
  return {ok:false,why:'Only read-only requests are allowed here (listed AT setup commands, or services 01, 02, 03, 06, 07, 09, 0A, 21 xx, 22 xxxx)'};
 }
@@ -529,5 +578,5 @@ function parseMode06(d){
 const MID_NAME=m=>m>=0xa2&&m<=0xa9?'Misfire cylinder '+(m-0xa1):m===0xa1?'Misfire, general':m===0x21?'Catalyst bank 1':m===0x22?'Catalyst bank 2':
  m>=0x01&&m<=0x08?'O2 sensor '+['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'][m-1]:m>=0x41&&m<=0x48?'O2 heater '+['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'][m-0x41]:
  m===0x31?'EGR':m>=0x39&&m<=0x3d?'EVAP':m===0x81?'Fuel system bank 1':m===0x82?'Fuel system bank 2':'Monitor '+hex(m,1);
-window.OBD={dongleErr,parseMode06,MID_NAME,checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
+window.OBD={ENH,ENH_MISSING,decodeEnh,isoTpBytes,dongleErr,parseMode06,MID_NAME,checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
 })();
