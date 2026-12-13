@@ -14,9 +14,26 @@ The RepairSolutions2 Android app (v2.7.6) was decompiled offline. Nothing was se
 - **Proven:** the app classes "Dongle425" (Ken's Maddox) as a *dongle VCI* tool. Its raw pass-through protocol (frames starting `0xAE`, used to send arbitrary CAN requests with Chrysler databases) is used only for other Innova tools. With a dongle VCI tool the app only asks the firmware for numbered items, and the firmware builds the vehicle request itself.
 - **Proven:** the full list of `AD` commands and `0x80` tunnel functions (group/sub). None of the read functions carries a raw CAN/KWP/UDS request. Switching the dongle to pass-through (`AD EE`) is gated per tool and is not something we will try.
 - **Proven:** `AD 61` / `AD 62` (what this page called "service checks") are the app's *OEM PID* commands. Item IDs are little-endian 16-bit numbers, and values come back as 8-byte doubles. For Chrysler the app asks for item 1067 (`0x042B`, trans fluid temp) and TPMS items 1071-1074 and 1104-1107. On Ken's truck `0x042B` was refused and the TPMS items were N/A or unsupported (Dec 12). So the firmware has its own trans temp job, and it doesn't support this truck.
-- **Correction:** Mode 06 is reachable. The app reads it with `AD 05` (no data) = "Get raw SID6". Our Dec 12 probe used `AD 42`, which is Mode 01 only. That's why it failed.
+- **Correction:** Mode 06 has a command. The app reads it with `AD 05` (no data) = "Get raw SID6". Our Dec 12 probe used `AD 42`, which is Mode 01 only. That's why it failed.
 
-So for trans temp, knock, line pressure and TCC slip there's still no documented path through the Maddox. Per-cylinder misfire counts (Mode 06) are the exception, via `AD 05`.
+### Second pass (Dec 13 2026, checking an independent review of the same APK)
+
+Confirmed from the code:
+
+- **Firmware gate on Mode 06.** RS2 only runs Modes 05/06/08 on this dongle when `firmware >= 01.06.03` (`supportedModes568` in its Dongle425 config). The `AD E1` reply holds three 16-byte ASCII fields: bootloader, firmware, database. RS2's own reply builder writes them in that order too. The page logs the fields in order, so its line "V01.00.18 / V01.05.22" means bootloader 01.00.18 and **firmware 01.05.22**. That's below 01.06.03, so RS2 never offers Mode 06 on this dongle. It's at or above the FCA threshold (01.05.18).
+- **Mode 06 packet.** RS2's legacy JS `getRawSid6` sends opcode `MODE_6 = 5` with no data, waits up to 120 s, and retries twice. It returns the raw body. The page's v28 `mode06()` sends `AD 05` with no data, a 120 s timeout, and expects `DA 06`. That's the same request with no retries. The native Kotlin `getMonitorTestResults()` for dongles is unimplemented, so the JS path is the right one. Dongle425 uses that path because it never enters the SDK flow (next point).
+- **"Dongle PassThru" profile.** The native `ToolProfileCatalog` maps product IDs to profiles, and its `D201PassThru` profile lists 1060 (0x0424) and 1061 (0x0425) with OemLiveData. RS2 only uses that native SDK flow when the tool's frontend config has `supportedPassThru` and the firmware meets it (`checkPassThruModeSupport` sets `toolSupportSdkFlow`). The Dongle425 config has no `supportedPassThru`, so RS2 never switches this dongle to pass-through. In this app version only handhelds (firmware 25.x) carry it. The shared product ID probably covers a newer "D201" pass-through dongle (a guess; the name isn't explained in the code).
+- **Firmware updates.** For dongles, RS2 asks Innova's server (`checkUpgradeFirmware`, with chip ID, product ID and the version strings) on every pairing, and shows an update prompt if one exists. Ken has paired many times and hasn't reported a prompt.
+- **Bundled databases.** `innova.db` (ymme, vin_decode, wmi_decode, dtc_dtc, enumeration) and `generic.db` (28 tables: generic Mode 01/09 items, formulas, DTC text, drive cycles, ymme, vin_decode) have no Chrysler enhanced items. Every `livedata_itemid` command is Mode 01. The 2008 Dakota appears only as a vehicle row (3.7L V6, 4.7L V8) and in drive-cycle procedures (CAT, CCM, ECT, EGR, EVAP, FUEL, O2S). Chrysler OEM data downloads at runtime and is used only by pass-through tools.
+
+Hypotheses, not proven:
+
+- `AD 05` on firmware 01.05.22 might still answer (the gate is in the app, not proven in the firmware), or the dongle might refuse it. Only a read on the truck tells. It's read-only and is RS2's own command.
+- Innova's server may have no newer firmware for this unit, which is why no prompt ever appeared. A newer firmware might lift the Mode 06 gate. Neither is known.
+
+Not done, on purpose: no spoofed tool IDs, no firmware changes, no pass-through switch (`AD EE`), and nothing sent to the truck from this research.
+
+So for trans temp, knock, line pressure and TCC slip there's still no documented path through the Maddox. Per-cylinder misfire counts (Mode 06) via `AD 05` are the one possible exception, untested and gated by firmware in RS2.
 
 Proposed read-only test: `AD 05 00 sum`, with a long timeout (the app allows 120 s). A pass is a `DA 06` reply with raw Mode 06 bytes. Decode OBDMIDs A2-A9, TID 0C (misfire counts per cylinder) and TID 0B (weighted average).
 
