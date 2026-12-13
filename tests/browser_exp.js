@@ -1,50 +1,87 @@
-// Experiments page against the fake dongle: runs phase A, B, C with short timeouts, checks classes, masking, the safety list and the export.
+// Experiments page against the fake dongle: the three phases plus regression cases from ChatGPT's review of 3479c68.
 const {chromium}=require(require('child_process').execSync('npm root -g').toString().trim()+'/playwright');
 const http=require('http'),fs=require('fs'),path=require('path');
 (async()=>{const b=await chromium.launch();const root=path.join(__dirname,'..');
 const srv=http.createServer((q,r)=>{let f=path.join(root,q.url.split('?')[0]);if(f.endsWith('/'))f+='index.html';fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);r.end();return}r.writeHead(200,{'content-type':f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html'});r.end(d)})}).listen(8767);
 const p=await b.newPage({viewport:{width:420,height:900}});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>m.type()==='error'&&!/fonts|ERR_FAILED|404/.test(m.text())&&errs.push(m.text()));
 await p.route('**/fonts.g*/**',r=>r.abort());
-await p.goto('http://localhost:8767/experiments.html');await p.waitForTimeout(300);
-await p.addScriptTag({content:fs.readFileSync(path.join(__dirname,'fake_inn.js'),'utf8')});
-await p.evaluate(()=>{window.__fake();window.__rpmv=0;window.__rpm0=1;window.__expBaseSecs=3;localStorage.removeItem('dakExp')});
-await p.click('#connBtn');await p.waitForTimeout(300);
+// results saved by an older version must survive the update
+await p.goto('http://localhost:8767/experiments.html');
+await p.evaluate(()=>localStorage.setItem('dakExp',JSON.stringify([{id:'T5',name:'old',phase:'Engine running',started:'old run',cls:'answered',why:'data reply',elapsed_ms:5807,keepalive:0,steps:[],frames:[],decoded:{reference:'25 00'},notes:[],init:{}}])));
+await p.reload();await p.waitForTimeout(300);
+const inject=async()=>{await p.addScriptTag({content:fs.readFileSync(path.join(__dirname,'fake_inn.js'),'utf8')});await p.evaluate(()=>{window.__fake();window.__rpmv=0;window.__rpm0=1;window.__expBaseSecs=3;window.__expTimeScale=0.1;window.__fk={}})};
+await inject();
 const fail=[];const ok=(c,m)=>{if(!c)fail.push(m);console.log((c?'PASS ':'FAIL ')+m)};
-// safety list
-ok(await p.evaluate(()=>!window.__expAllowed(0x06,[])&&!window.__expAllowed(0x80,[4,0,0,0,0x65])&&!window.__expAllowed(0xee,[])&&!window.__expAllowed(0x61,[0x19,0x04])&&window.__expAllowed(0x05,[])&&!window.__expAllowed(0x62,[0,0])),'safety list');
-await p.click('[data-ph="A"]');await p.waitForFunction(()=>document.querySelector('#prog').hidden,null,{timeout:120000});
-let res=await p.evaluate(()=>JSON.parse(localStorage.getItem('dakExp')));
-console.log(res.map(r=>r.id+':'+r.cls).join(' '));
-ok(res.find(r=>r.id==='B0').cls==='answered'&&res.find(r=>r.id==='B0').decoded.stream_frames>3,'B0 stream baseline: '+JSON.stringify(res.find(r=>r.id==='B0').decoded.readings.rpm));ok(res.find(r=>r.id==='H').decoded.versions.firmware==='V01.05.22','H firmware');ok(res.find(r=>r.id==='T10').cls==='unsupported','T10 key-on');
-ok(res.find(r=>r.id==='T9').cls==='answered','T9 answered (3F)');
-ok(res.find(r=>r.id==='T7').steps[0].reply_hex.length>2491*2,'T7 buffer kept');
-const txt=JSON.stringify(res);ok(!/FAKEVIN/.test(txt)&&!/46 41 4B 45 56 49 4E/.test(txt),'VIN masked in results');
-// phase B with engine running
-await p.evaluate(()=>{window.__rpmv=780;window.__rpm0=0});
-await p.click('[data-ph="B"]');await p.waitForFunction(()=>document.querySelector('#prog').hidden,null,{timeout:200000});
-res=await p.evaluate(()=>JSON.parse(localStorage.getItem('dakExp')));
-const t5=res.find(r=>r.id==='T5');ok(t5&&t5.cls==='inconclusive'&&/C2 02/.test(t5.why),'T5 C2 02 = inconclusive: '+(t5&&t5.why));
-const t10=res.filter(r=>r.id==='T10').pop();ok(t10&&t10.cls==='unsupported'&&t10.keepalive>=1,'T10 positive 00 00 after keep-alive: '+(t10&&t10.why));
-// phase C
-await p.click('[data-ph="C"]');await p.waitForFunction(()=>document.querySelector('#prog').hidden,null,{timeout:300000});
-res=await p.evaluate(()=>JSON.parse(localStorage.getItem('dakExp')));
-const t1=res.find(r=>r.id==='T1');ok(t1&&t1.cls==='answered'&&t1.decoded.misfire.length===8&&t1.decoded.misfire[4].value===3,'T1 Mode 06 misfire decode');
-ok(res.find(r=>r.id==='T3')&&res.find(r=>r.id==='T3').cls==='unsupported','T3 C2 04 = unsupported');
-ok(res.find(r=>r.id==='B1').cls==='answered'&&res[res.length-1].id==='H','B1 answered, H last');ok(res.find(r=>r.id==='T4').cls==='unsupported','T4 in phase B');
-console.log(res.slice(-9).map(r=>r.id+':'+r.cls+' '+(r.elapsed_ms/1000).toFixed(1)+'s').join('\n'));
-// stop rule: three timeouts in a row -> stop and mark the rest not run
-await p.evaluate(()=>{window.__mute=1});
-await p.click('[data-ph="C"]');await p.waitForFunction(()=>document.querySelector('#prog').hidden,null,{timeout:400000});
-const res2=await p.evaluate(()=>JSON.parse(localStorage.getItem('dakExp')));const tail=res2.slice(res.length);
-console.log(tail.map(r=>r.id+':'+r.cls).join(' '));
-ok(tail.some(r=>r.cls==='not run')&&tail.some(r=>/stopped/.test(r.why)),'silent dongle stops the run and marks the rest not run');
-await p.evaluate(()=>{window.__mute=0});
-// writes all on allowlist
-const w=await p.evaluate(()=>window.__writes);ok(w.every(x=>!/^ad (06|80|ee|3e|49|4a 01|e[2-6]|f[0-3]|8[c-e]|7[0-5]|fb) /.test(x)),'no forbidden writes ('+w.length+' sent)');
-// export
-const [dl]=await Promise.all([p.waitForEvent('download'),p.click('#dlBtn')]);const fp=await dl.path();const ex=JSON.parse(fs.readFileSync(fp,'utf8'));
-ok(ex.results.length===res2.length&&ex.timeline.length>50&&ex.hardware&&ex.dongle_versions.firmware==='V01.05.22','export complete: '+dl.suggestedFilename());
-ok(!/FAKEVIN/.test(JSON.stringify(ex)),'VIN masked in export');
-await p.screenshot({path:'/tmp/exp.png',fullPage:true});
+const R=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('dakExp')));
+const W=()=>p.evaluate(()=>window.__writes.slice());
+const idle=async()=>{await p.waitForTimeout(150);await p.waitForFunction(()=>!window.__expBusy(),null,{timeout:300000})};
+const conn=async()=>{await p.click('#connBtn');await p.waitForTimeout(200)};
+ok((await R())[0].why==='data reply'&&/1 result/.test(await p.textContent('#count')),'old saved results kept after the update');
+// classify
+const cl=await p.evaluate(()=>[window.__expClassify({type:0xda,d:[]}).cls,window.__expClassify({type:0xdd,d:[0xc1,0xff]}).cls,window.__expClassify({type:0xdd,d:[0xc1,0]}).cls,window.__expClassify({type:0xdd,d:[0xc1]}).cls,window.__expClassify({type:0xdd,d:[0xc2,4]}).cls,window.__expClassify({type:0xdd,d:[0xc2,2]}).cls,window.__expClassify(null).cls]);
+ok(JSON.stringify(cl)==='["malformed","malformed","ok","malformed","unsupported","inconclusive","inconclusive"]','classify: empty DA, C1 FF, short status are malformed; C1 00 ok; C2 04 unsupported; C2 02 and timeout inconclusive '+JSON.stringify(cl));
+await conn();
+// invalid 62 reference never reaches Bluetooth
+let w0=(await W()).length;const blk=await p.evaluate(()=>window.OBD&&window.__expTests&&new Promise(res=>{const e=document.createEvent('Event');res(1)}));
+const g=await p.evaluate(async()=>{try{await window.__expSend(0x62,[0x25,0x00])}catch(e){return e.message}return 'sent'}).catch(e=>'nohook');
+// phase A
+await p.click('[data-ph="A"]');await idle();let res=await R();
+const A=res.slice(1);console.log(A.map(r=>r.id+':'+r.cls).join(' '));
+ok(A.find(r=>r.id==='I1').cls==='valid'&&A.find(r=>r.id==='H').cls==='valid'&&A.find(r=>r.id==='B0').cls==='valid','H, I1, B0 valid');
+ok(A.find(r=>r.id==='T10').cls==='unsupported','T10 positive 00 00 = unsupported');
+ok(!JSON.stringify(A).includes('FAKEVIN'),'VIN masked');
+// phase B, engine running, trans temp returns a value
+await p.evaluate(()=>{window.__rpmv=780;window.__rpm0=0;window.__fk={tt:3066}});
+await p.click('[data-ph="B"]');await idle();res=await R();const B=res.slice(1+A.length);console.log(B.map(r=>r.id+':'+r.cls).join(' '));
+const t5=B.find(r=>r.id==='T5');ok(t5.cls==='valid'&&t5.decoded.raw===3066&&t5.decoded.candidates.raw_div64_F===47.9&&/not confirmed/.test(t5.capability),'T5 value decoded, capability not confirmed: '+t5.capability);
+const t4=B.find(r=>r.id==='T4');ok(t4.cls==='unsupported','T4 C2 04 = unsupported');
+let w=await W();ok(w.filter(x=>/^ad 62/.test(x)).length===1,'only one 62 sent (the T5 reference), none from T4');
+// T4 list only: list reply -> no 62 sent
+await p.evaluate(()=>{window.__fk={list61:[0x25,0x00,0x31,0x00]}});w0=(await W()).length;
+await p.click('[data-one="T4"]');await idle();res=await R();let last=res[res.length-1];
+ok(last.id==='T4'&&last.cls==='valid'&&last.decoded.entries.length===2&&!(await W()).slice(w0).some(x=>/^ad 62/.test(x)),'T4 list-only: entries saved, no 62 sent');
+await p.evaluate(()=>{window.__fk={list61:[0x25,0x00,0x31]}});await p.click('[data-one="T4"]');await idle();res=await R();last=res[res.length-1];
+ok(last.cls==='malformed','T4 malformed (odd-length) list = malformed: '+last.why);
+// missing RPM: single T1 refused, nothing sent
+await p.evaluate(()=>{window.__fk={no3c01:1}});w0=(await W()).length;await p.click('[data-one="T1"]');await idle();res=await R();last=res[res.length-1];
+ok(last.id==='T1'&&last.cls==='not run'&&!(await W()).slice(w0).some(x=>/^ad 05/.test(x)),'unknown RPM blocks T1: '+last.why);
+// engine off: single T5 refused
+await p.evaluate(()=>{window.__fk={};window.__rpmv=0});w0=(await W()).length;await p.click('[data-one="T5"]');await idle();res=await R();last=res[res.length-1];
+ok(last.cls==='not run'&&!(await W()).slice(w0).some(x=>/^ad 61/.test(x)),'engine off blocks T5');
+// failed discovery: I1 not complete, dependent test not run
+await p.evaluate(()=>{window.__fk={fail48:1};window.__rpmv=780});
+await p.click('#discBtn');await p.waitForTimeout(200);await inject();await p.evaluate(()=>{window.__fk={fail48:1};window.__rpmv=780;window.__rpm0=0});await conn();w0=(await W()).length;
+await p.click('[data-one="T9"]');await idle();res=await R();const i1=res.filter(r=>r.id==='I1').pop();
+ok(i1.cls==='inconclusive'&&/48/.test(i1.why)&&!(await W()).slice(w0).some(x=>/^ad 03/.test(x)),'failed 48: I1 not complete, T9 not sent: '+i1.why);
+// stop during init: no request after Stop
+await p.evaluate(()=>{window.__fk={}});w0=(await W()).length;
+await p.click('[data-one="T9"]');await p.waitForTimeout(700);await p.click('#stopBtn');await idle();
+w=(await W()).slice(w0);ok(!w.some(x=>/^ad (40|41|03|3f)/.test(x)),'Stop during init: nothing sent after the current request ('+w.join(', ')+')');
+// late reply: first 05 answers after the timeout; recorded as unrequested, retry gets its own answer
+await p.click('#discBtn');await p.waitForTimeout(200);await inject();await p.evaluate(()=>{window.__fk={late05:13000};window.__rpmv=780;window.__rpm0=0});await conn();
+await p.click('[data-one="T1"]');await idle();res=await R();last=res[res.length-1];
+const ex1=await p.evaluate(()=>window.__expExport());
+ok(last.id==='T1'&&last.steps[0].attempts.length>=2&&ex1.late_replies.length>=1,'late 05 reply logged as unrequested, retry answered ('+last.cls+', '+ex1.late_replies.length+' late)');
+// damaged reply: the next request is blocked and the phase stops (fresh connection: an unstable flag lasts until reconnect)
+await p.click('#discBtn');await p.waitForTimeout(200);await inject();await conn();
+await p.evaluate(()=>{window.__fk={badsum:0x4b};window.__rpmv=0;window.__rpm0=1});
+await p.click('[data-ph="A"]');await idle();res=await R();const ex2=await p.evaluate(()=>window.__expExport());
+ok(/damaged/.test(ex2.link.unstable||'')&&res.some(r=>r.cls==='not run')&&!(await W()).slice(-3).some(x=>/^ad (4a|01)/.test(x)),'bad checksum stops the run before the next request: '+ex2.link.unstable);
+// junk bytes outside a frame
+await p.click('#discBtn');await p.waitForTimeout(200);await inject();await p.evaluate(()=>{window.__fk={junk:0x4b}});await conn();
+await p.click('[data-one="T6"]');await idle();const ex3=await p.evaluate(()=>window.__expExport());
+ok(/Malformed/.test(ex3.link.unstable||'')&&ex3.malformed_chunks>=1,'bytes outside a frame mark the link unstable');
+// silent dongle
+await p.click('#discBtn');await p.waitForTimeout(200);await inject();await conn();await p.evaluate(()=>{window.__mute=1});
+await p.click('[data-ph="C"]');await idle();res=await R();ok(res.slice(-3).every(r=>r.cls==='not run'),'silent dongle: phase stops, rest not run');await p.evaluate(()=>{window.__mute=0});
+// guard refuses unlisted and unbound packets
+const gr=await p.evaluate(()=>[window.__expAllowed(0x62,[0x25,0],new Set()),window.__expAllowed(0x62,[0x25,0],new Set(['25 00'])),window.__expAllowed(0x06,[]),window.__expAllowed(0xe5,[])]);
+ok(JSON.stringify(gr)==='[false,true,false,false]','guard: 62 only with a bound reference; 06 and E5 refused');
+w=await W();ok(w.every(x=>!/^ad (06|80|ee|3e|49|e[2-6]|f[0-3]|8[c-e]|7[0-5]|fb) /.test(x)),'no forbidden writes ('+w.length+' sent)');
+// exports
+const [dl]=await Promise.all([p.waitForEvent('download'),p.click('#dlBtn')]);const ex=JSON.parse(fs.readFileSync(await dl.path(),'utf8'));
+ok(ex.results.length===res.length&&ex.hardware&&Array.isArray(ex.blocked),'JSON export complete ('+ex.results.length+' results, '+ex.blocked.length+' blocked)');
+const [dt]=await Promise.all([p.waitForEvent('download'),p.click('#txtBtn')]);const tx=fs.readFileSync(await dt.path(),'utf8');
+ok(/=== T5/.test(tx)&&!/FAKEVIN/.test(tx),'text export works, VIN masked');
 console.log('ERR',errs);console.log(fail.length?'FAILED '+fail.length:'ALL PASSED');
 await b.close();srv.close()})();

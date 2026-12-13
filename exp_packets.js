@@ -28,5 +28,7 @@ window.EXP_PACKETS={
  '4A:06 00':'T8: stored vehicle profiles list (read)',
  '03:':'T9: freeze frame',
  '3F:':'T9: code counts'};
-window.EXP_ALLOWED=(c,d)=>{const h=x=>x.toString(16).padStart(2,'0').toUpperCase();
- return !!window.EXP_PACKETS[h(c)+':'+Array.from(d,h).join(' ')]||(c===0x62&&d.length===2&&(d[0]|d[1])!==0)};
+// 62 needs refs: the Set of references (hex "25 00") that validated 61 replies returned on the current connection.
+window.EXP_ALLOWED=(c,d,refs)=>{const h=x=>x.toString(16).padStart(2,'0').toUpperCase();const k=Array.from(d,h).join(' ');
+ if(c===0x62)return d.length===2&&(d[0]|d[1])!==0&&!!refs&&refs.has(k);
+ return !!window.EXP_PACKETS[h(c)+':'+k]};

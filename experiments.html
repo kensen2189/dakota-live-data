@@ -31,7 +31,7 @@ h3{margin:0 0 4px;font-size:21px}
  <div class="card"><h3>1. Connect</h3><div class="row"><button class="pri" id="connBtn">Connect to Dongle425</button><button id="discBtn" disabled>Disconnect</button></div><p class="note" id="fw" style="margin:8px 0 0"></p></div>
  <div class="card" id="prog" hidden><b id="progTxt"></b><div class="barw"><div id="bar"></div></div><div class="note" id="wait" style="margin:0 0 8px"></div><button id="stopBtn">Stop after this request</button></div>
  <div class="card" id="phA"><h3>2. Key ON, engine OFF</h3><p class="note">About 4 minutes (up to 6 if tire pressure waits the full minute). Hardware identity, hello, 60 s proven live-data baseline, freeze frame and code counts, readiness, stored profiles, vehicle data buffer, OEM tire pressure.</p><button class="pri runph" data-ph="A">Run all key-on tests</button><div class="list"></div></div>
- <div class="card" id="phB"><h3>3. Engine running, parked (cold is fine)</h3><p class="note">About 1-3 minutes. In Park, foot off the gas. Speed check (must read 0), trans temp (cold), OEM all-items list (one try).</p><button class="pri runph" data-ph="B">Run all engine-running tests</button><div class="list"></div></div>
+ <div class="card" id="phB"><h3>3. Engine running, parked (cold is fine)</h3><p class="note">About 1-3 minutes. In Park, foot off the gas. Speed check (must read 0), trans temp (cold), OEM all-items list (one try, list only).</p><button class="pri runph" data-ph="B">Run all engine-running tests</button><div class="list"></div></div>
  <div class="card" id="phC"><h3>4. Warm, after a 15-20 minute drive, parked and running</h3><p class="note">About 5 minutes, up to 15 if the dongle keeps timing out. Trans temp (warm), Mode 06 misfire (waits up to 2 minutes per try, 3 tries), Mode 05 only if Mode 06 answers, tire pressure again, the 60 s baseline again, hardware identity again.</p><button class="pri runph" data-ph="C">Run all warm tests</button><div class="list"></div></div>
  <div class="card"><h3>Other single tests</h3><div id="other"></div></div>
  <div class="card" id="dlCard"><h3>5. Download the report</h3><p class="note" id="count"></p><div class="row"><button class="pri" id="dlBtn">Download full report (JSON)</button><button id="txtBtn">Text version</button><button id="clrBtn">Clear saved results</button></div><p class="note" style="margin:8px 0 0">One file with every result, every sent packet, every reply frame with timings, the adapter identity, firmware and the full log. The VIN is masked.</p></div>
@@ -39,6 +39,6 @@ h3{margin:0 0 4px;font-size:21px}
  <div class="card"><details><summary><b>Live log</b></summary><pre id="xlog"></pre></details></div>
 </div>
 <script src="obd.js?v=30"></script>
-<script src="exp_packets.js?v=1"></script>
-<script src="exp.js?v=1"></script>
+<script src="exp_packets.js?v=2"></script>
+<script src="exp.js?v=2"></script>
 </body></html>
