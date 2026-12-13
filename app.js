@@ -1,5 +1,5 @@
 {
-const VER=27;
+const VER=28;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -287,16 +287,21 @@ async function pidSweep(){
 
 async function m06Probe(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
- if(!e.probe){toast('This needs the Maddox in Innova mode');return}
- $('m06Btn').disabled=true;let got=0;
- const ask=[[0x00,'supported test list'],[0xA1,'misfire, all cylinders'],...[1,2,3,4,5,6,7,8].map(n=>[0xA1+n,'misfire, cylinder '+n])];
- try{for(const [mid,what] of ask){
-  $('m06Txt').textContent=`Asking Mode 06 ${hx2(mid)} (${what})…`;
-  await job(async()=>{try{const r=await e.probe(0x06,mid,3000);const ans=r.type===0xda&&r.d[0]===0x06;if(ans)got++;tl(`Mode 06 ${hx2(mid)} ${what}: ${ans?'answered':r.type===0xda?'reply came back marked as mode '+hx2(r.d[0]||0)+', so the dongle likely ignored the mode':'refused'} (raw ${r.raw})`)}catch(x){tl(`Mode 06 ${hx2(mid)} ${what}: no answer (${x.message})`)}},'Mode 06 probe');
-  if(mid===0x00&&!got){tl('Mode 06: the dongle did not pass the first request, so the rest were skipped.');break}}}
- catch(x){tl('Mode 06: '+x.message)}
- $('m06Btn').disabled=false;
- ls.set('dakM06',{at:Date.now(),answered:got});$('m06Txt').textContent=got?`${got} answers came back. Send me the test log so I can decode them.`:'The dongle answered with normal live data instead. Mode 06 does not get through with this command; whether another dongle command can do it is not known yet.';
+ if(!e.mode06){toast('This needs the Maddox in Innova mode');return}
+ $('m06Btn').disabled=true;$('m06Txt').textContent='Asking the engine computer for its test results (can take up to 2 minutes)…';
+ let res={at:Date.now(),ok:false};
+ await job(async()=>{try{const r=await e.mode06();res.raw=r.raw;
+   if(r.type!==0xda){res.text='Refused (raw '+r.raw+')';return}
+   const recs=O.parseMode06(r.d);res.ok=recs.length>0;res.recs=recs;
+   tl(`Mode 06 raw: ${r.raw}`);
+   const mis=recs.filter(x=>x.mid>=0xa2&&x.mid<=0xa9&&x.tid===0x0c);
+   recs.forEach(x=>tl(`Mode 06 ${O.MID_NAME(x.mid)} (MID ${hx2(x.mid)} TID ${hx2(x.tid)} unit ${hx2(x.uas)}): ${x.val} (limits ${x.min}–${x.max}) ${x.val>=x.min&&x.val<=x.max?'pass':'OUTSIDE LIMITS'}`));
+   res.text=!recs.length?`Got an answer, but it doesn't look like standard Mode 06 records. Raw is in the test log.`:
+    (mis.length?'Misfire counts: '+mis.map(x=>`cyl ${x.mid-0xa1}: ${x.val}`).join(', ')+'. ':'No misfire count entries in the reply. ')+
+    `${recs.length} test results, ${recs.filter(x=>!(x.val>=x.min&&x.val<=x.max)).length} outside limits. Details are in the test log.`;
+  }catch(x){res.text='No answer: '+x.message}},'Mode 06');
+ tl('Mode 06: '+res.text);ls.set('dakM06',{at:res.at,answered:res.ok?1:0,text:res.text,raw:res.raw||null});
+ $('m06Txt').textContent=res.text;$('m06Btn').disabled=false;
 }
 $('m06Btn').addEventListener('click',m06Probe);
 // Experimental, read-only: Chrysler KWP service 21, local ID 18 (transmission temp on 2006-era Dakota PCMs, per OBDb captures),
@@ -506,7 +511,7 @@ function summary(l,full){
   if(T.service_checks)lines.push(`Service checks ${loc(T.service_checks.at)}: `+T.service_checks.out.map(o=>`${o.name} ${o.text}${o.raw?' [raw '+o.raw+']':''}`).join('; '));
   if(T.sweep)lines.push(`Sensor sweep ${loc(T.sweep.at)}: computer lists ${JSON.stringify(T.sweep.lists)}, ${T.sweep.read} sensors read`+(T.sweep.fails.length?', failures: '+T.sweep.fails.join('; '):''));
   if(T.trans_probe)lines.push(`Trans temp probe ${loc(T.trans_probe.at)}: ${T.trans_probe.text}`);
-  if(T.mode06)lines.push(`Mode 06 probe ${loc(T.mode06.at)}: ${T.mode06.answered?T.mode06.answered+' answers':'not passed by the dongle'}`);
+  if(T.mode06)lines.push(`Mode 06 ${loc(T.mode06.at)}: ${T.mode06.text||(T.mode06.answered?'answered':'no answer')}${T.mode06.raw?' [raw '+T.mode06.raw+']':''}`);
  }
  const notes=ls.get('dakNotes','');if(notes)lines.push('','My notes: '+notes);
  if(full){const cl=l?(l.clog||[]):logLines;if(cl.length){lines.push('','Connection and test log (last '+cl.length+' lines):',...cl)}}
@@ -609,7 +614,7 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 27. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 28. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 // Screen off or app switched while recording: note it in the log, and take the wake lock back when the page returns.
 document.addEventListener('visibilitychange',async()=>{
  const r=st.rec,now=Date.now();

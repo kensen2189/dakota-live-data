@@ -59,6 +59,7 @@ Status-only PIDs the truck lists but the page does not show as gauges: 01 (check
 |---|---|---|---|---|---|
 | Battery voltage at the OBD plug | AD 3C [02] → DA 3D [mV LE16] | (A + 256B)/1000 | V | measured (dongle) | High. Seen in RS2's battery and alternator tests (capture of Dec 12 2026), about 20 ms per reading |
 | Engine RPM (dongle) | AD 3C [01] → DA 3D [LE16] | raw value = rpm | rpm | measured | Medium. Seen in RS2's capture, not yet compared side by side with PID 0C |
+| Mode 06 test results (misfire counts per cylinder, catalyst, O2, EVAP monitors) | AD 05, no data → DA 06 [raw Mode 06 body] | SAE J1979 records: OBDMID, TID, unit ID, value, min, max | per unit ID | status | Medium. Command found in the RS2 app's code (GET_RAW_SID6) on Dec 13 2026; not yet read on the truck. The Dec 12 attempt used AD 42, which only does mode 01 |
 | VIN | AD 40 | ASCII | – | status | High |
 | Supported PID list | AD 41 | raw PID bytes | – | status | High |
 
@@ -98,7 +99,6 @@ These were on the wish list. None is invented here: each needs a documented addr
 | Transmission (545RFE) fluid temp, input/output speed, line pressure, gear, TCC slip, clutch volume indexes | Chrysler-specific data from the transmission side of the PCM. RS2 reports trans temp N/A, and its live list is only the standard PIDs. Needs a different adapter (Vgate iCar Pro or OBDLink) with AlfaOBD |
 | ABS configuration, TPMS pressures | No live-data path in RS2 for this truck, and no captured addresses |
 | Engine oil temp (PID 5C) | Not in the truck's supported list. The Tests tab sweep asks anyway |
-| Mode 06 test results and per-cylinder misfire counts | Tried on the truck Dec 12 2026: the dongle ignores the mode byte and answers with the normal mode 01 list (raw da 01 00 bf be b9 93). Not reached with the known commands |
 | Air flow (PID 10), EVAP pressure (PID 32) | Not on this truck (speed-density engine, PID 32 not listed) |
 
 ## Limits

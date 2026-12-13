@@ -56,6 +56,10 @@ test('test box: ELM clear codes (04) is refused',()=>assert.ok(!chk('04').ok));
 test('test box: ELM actuator/write services are refused',()=>{for(const c of ['2F 01 02','31 01','3B 01','2E F1 90 00','14 FF FF','10 03'])assert.ok(!chk(c).ok,c)});
 test('test box: read-only ELM requests are allowed',()=>{for(const c of ['ATZ','AT SH 7E0','010C','0902','03','22 B0 10','21 18'])assert.ok(chk(c).ok,c)});
 
+test('test box: Mode 06 read (AD 05) is allowed, Mode 08 (AD 06) is not',()=>{assert.ok(chk('hex ad 05 00 b2').ok);assert.ok(!chk('hex ad 06 00 b3').ok)});
+test('Mode 06 records parse (46 prefix, misfire MIDs A2-A9)',()=>{const p=page();const b=[0x46,0xa2,0x0c,0x24,0,5,0,0,0xff,0xff,0xa3,0x0c,0x24,0,0,0,0,0xff,0xff];
+ const r=p.O.parseMode06(b);assert.strictEqual(r.length,2);assert.strictEqual(r[0].mid,0xa2);assert.strictEqual(r[0].val,5);assert.strictEqual(p.O.MID_NAME(0xa3),'Misfire cylinder 2');
+ const two=[0x46,...b.slice(1,10),0x46,0x21,0x80,1,0,0x40,0,0x20,0xff,0xff];assert.strictEqual(p.O.parseMode06(two).length,2);assert.strictEqual(p.O.parseMode06(two)[1].mid,0x21)});
 // --- Innova frame reassembly from captured replies ---
 test('frames split across notifications are reassembled, bad checksum resyncs',()=>{const p=page();
  const got=[];const inn=new p.O.INN({writeBytes:async()=>{}},()=>{});inn.frame=f=>got.push(f.slice());

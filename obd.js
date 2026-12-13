@@ -323,6 +323,9 @@ class INN{
   finally{try{await this.cmd(0x43,[],ms)}catch(e){}}
   return {type:r.type,d:r.d,raw:hx(r.type)+' '+r.d.map(hx).join(' ')};
  }
+ // Mode 06 (on-board test results, incl. misfire counts). RS2's own command for it is AD 05 with no data
+ // (GET_RAW_SID6 in the RS2 app); the reply is DA 06 with the raw Mode 06 body. Read-only. It can take a while.
+ async mode06(){const r=await this.cmd(0x05,[],120000,0x06);return {type:r.type,d:r.d,raw:hx(r.type)+' '+r.d.map(hx).join(' ')}}
  // Battery voltage measured by the dongle itself at the OBD plug (what RS2's battery and alternator tests use). Answers in about 20 ms.
  async battV(){const r=await this.cmd(0x3c,[0x02],1500);if(r.type!==0xda||r.d.length<2)throw new Error('No voltage reading');return (r.d[0]|r.d[1]<<8)/1000}
  // RPM as the dongle measures it (RS2's alternator test uses this). Reply is thousands of RPM x1000.
@@ -451,7 +454,7 @@ const DTC_AREA=d=>{const k=d[0],n=parseInt(d.slice(1,3),10);
 const NO_ERASE=new Set([4]);
 // The Test box only sends read-only commands. Innova frames must be one of the commands seen in RS2's own reads;
 // the 0x80 module tunnel is not allowed here at all. ELM327 text may be AT setup or read-only OBD services.
-const INN_OK={0xe1:d=>!d.length,0x47:d=>!d.length,0x48:d=>!d.length,0x40:d=>!d.length,0x41:d=>!d.length,0x43:d=>!d.length,0x45:d=>!d.length,
+const INN_OK={0x05:d=>!d.length,0xe1:d=>!d.length,0x47:d=>!d.length,0x48:d=>!d.length,0x40:d=>!d.length,0x41:d=>!d.length,0x43:d=>!d.length,0x45:d=>!d.length,
  0x42:d=>d.length>=4&&(d[0]===0x32||d[0]===0x64)&&d[1]===0,0x46:d=>d.length===1&&d[0]<=1,0x3c:d=>d.length===1&&[0,1,2,5].includes(d[0]),0x61:d=>d.length===2,0x62:d=>d.length>=1};
 function checkTest(text){
  const t=text.trim();
@@ -467,5 +470,18 @@ function checkTest(text){
  if(/^(01|02|09)[0-9A-F]{2,}$|^(03|07|0A)$|^2[12][0-9A-F]{2,4}$/.test(u))return {ok:true};
  return {ok:false,why:'Only read-only requests are allowed here (AT setup, or services 01, 02, 03, 07, 09, 0A, 21, 22)'};
 }
-window.OBD={checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
+// SAE J1979 Mode 06 on CAN: records of OBDMID, TID, unit/scaling ID, value, min, max (16-bit each).
+// The body may carry the 46 service byte in front of each OBDMID's records. Returns [] if it doesn't fit that shape.
+function parseMode06(d){
+ // Walk the body; at each record boundary a 46 byte may be a service byte or a real OBDMID, so try both and keep the reading that uses every byte.
+ const memo=new Map();
+ const go=i=>{if(i===d.length)return [];if(memo.has(i))return memo.get(i);let r=null;
+  if(d[i]===0x46){const t=go(i+1);if(t)r=t}
+  if(!r&&d.length-i>=9){const t=go(i+9);if(t){const g=k=>d[i+k]<<8|d[i+k+1];r=[{mid:d[i],tid:d[i+1],uas:d[i+2],val:g(3),min:g(5),max:g(7)},...t]}}
+  memo.set(i,r);return r};
+ return go(0)||[]}
+const MID_NAME=m=>m>=0xa2&&m<=0xa9?'Misfire cylinder '+(m-0xa1):m===0xa1?'Misfire, general':m===0x21?'Catalyst bank 1':m===0x22?'Catalyst bank 2':
+ m>=0x01&&m<=0x08?'O2 sensor '+['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'][m-1]:m>=0x41&&m<=0x48?'O2 heater '+['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'][m-0x41]:
+ m===0x31?'EGR':m>=0x39&&m<=0x3d?'EVAP':m===0x81?'Fuel system bank 1':m===0x82?'Fuel system bank 2':'Monitor '+hex(m,1);
+window.OBD={parseMode06,MID_NAME,checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
 })();
