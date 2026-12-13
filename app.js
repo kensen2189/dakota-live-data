@@ -1,5 +1,5 @@
 {
-const VER=28;
+const VER=29;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -79,7 +79,7 @@ function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off
 function shownKeys(){return st.phone?E.filter(k=>K(k)&&(!st.sup||st.sup.has(K(k).pid))):active()}
 async function pollInn(){
  const e=st.elm;let n=0,t0=performance.now(),lastRec=0;
- const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;if(pid==='0E'&&!(st.vals.rpm>300))return;st.vals[p.key]=v;st.ts[p.key]=Date.now();
+ const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;if(pid==='0E'&&!(st.vals.rpm>300))return;st.vals[p.key]=v;st.ts[p.key]=Date.now();if(st.rec&&st.rec.samples&&st.rec.samples.length<500000)st.rec.samples.push([st.ts[p.key]-st.rec.start,p.key,v]);
   if(typeof v==='number'){const h=st.hist[p.key]=st.hist[p.key]||[];h.push(v);if(h.length>160)h.shift()}n++};
  while(st.polling&&st.elm===e){
   if(st.pause){await st.pause;continue} // the job already stopped the stream; stopping here again could cut off a job's own stream
@@ -137,7 +137,7 @@ let wake=null;
 async function saveRec(r){try{await db.put(r);r.saveErr=null}catch(e){if(!r.saveErr){r.saveErr=e.message||String(e);log('Could not save the recording: '+r.saveErr);toast('Recording could not be saved to this browser: '+r.saveErr)}}}
 async function recStart(){
  if(!st.elm){toast('Connect first');location.hash='setup';return}
- const keys=recKeys();st.rec={id:Date.now(),start:Date.now(),keys,rows:[],marks:[],name:defaultName()};$('saved').hidden=true;
+ const keys=recKeys();st.rec={id:Date.now(),start:Date.now(),keys,rows:[],marks:[],samples:[],name:defaultName()};$('saved').hidden=true;
  try{wake=await navigator.wakeLock.request('screen')}catch(e){}
  if(window.healthReset)healthReset('new recording');st.rec.ver=VER;st.rec.info={...st.info};saveRec(st.rec);
  st.saveT=setInterval(()=>st.rec&&saveRec(st.rec),15000);
@@ -145,7 +145,7 @@ async function recStart(){
 }
 async function recStop(){
  const r=st.rec;st.rec=null;clearInterval(st.saveT);try{wake&&wake.release()}catch(e){}wake=null;
- if(r){r.end=Date.now();r.ver=VER;r.fw=st.elm&&st.elm.fw||null;r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.trace=st.elm&&st.elm.trace?st.elm.trace.slice(-200):null;r.tests=testsNow();r.health=window.healthLines?healthLines():null;r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await saveRec(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
+ if(r){r.end=Date.now();r.ver=VER;r.fw=st.elm&&st.elm.fw||null;r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.trace=st.elm&&st.elm.trace?st.elm.trace.slice(-200):null;r.tests=testsNow();r.health=window.healthLines?healthLines():null;r.codeHist=histLines(r.start-24*3600e3,r.end);r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await saveRec(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
  drawRec();
 }
 // ---------- battery check ----------
@@ -291,19 +291,51 @@ async function m06Probe(){
  $('m06Btn').disabled=true;$('m06Txt').textContent='Asking the engine computer for its test results (can take up to 2 minutes)…';
  let res={at:Date.now(),ok:false};
  await job(async()=>{try{const r=await e.mode06();res.raw=r.raw;
-   if(r.type!==0xda){res.text='Refused (raw '+r.raw+')';return}
+   if(r.type!==0xda){res.text=O.dongleErr(r.d)+' (raw '+r.raw+'). RS2 only uses Mode 06 on dongle firmware 01.06.03 or newer, so this is most likely the firmware.';return}
    const recs=O.parseMode06(r.d);res.ok=recs.length>0;res.recs=recs;
    tl(`Mode 06 raw: ${r.raw}`);
-   const mis=recs.filter(x=>x.mid>=0xa2&&x.mid<=0xa9&&x.tid===0x0c);
-   recs.forEach(x=>tl(`Mode 06 ${O.MID_NAME(x.mid)} (MID ${hx2(x.mid)} TID ${hx2(x.tid)} unit ${hx2(x.uas)}): ${x.val} (limits ${x.min}–${x.max}) ${x.val>=x.min&&x.val<=x.max?'pass':'OUTSIDE LIMITS'}`));
+   const mis=recs.filter(x=>x.confirmed);
+   recs.forEach(x=>tl(`Mode 06 ${O.MID_NAME(x.mid)} (MID ${hx2(x.mid)} TID ${hx2(x.tid)}${x.tid>=0x80?', Chrysler-specific test':''}): ${x.scaled} ${x.unit} (limits ${x.smin}–${x.smax}) ${x.pass?'pass':'OUTSIDE LIMITS'}${x.confirmed?'':' · unverified'} [raw ${x.raw}]`));
    res.text=!recs.length?`Got an answer, but it doesn't look like standard Mode 06 records. Raw is in the test log.`:
-    (mis.length?'Misfire counts: '+mis.map(x=>`cyl ${x.mid-0xa1}: ${x.val}`).join(', ')+'. ':'No misfire count entries in the reply. ')+
-    `${recs.length} test results, ${recs.filter(x=>!(x.val>=x.min&&x.val<=x.max)).length} outside limits. Details are in the test log.`;
-  }catch(x){res.text='No answer: '+x.message}},'Mode 06');
+    (mis.length?'Misfire counts (standard format, first real reading to be double-checked): '+mis.map(x=>`cyl ${x.mid-0xa1}: ${x.val}`).join(', ')+'. ':'No records in the standard misfire-count format. ')+
+    `${recs.length} test results, ${recs.filter(x=>!x.pass).length} outside limits, ${recs.filter(x=>!x.confirmed).length} not yet verified. Raw is kept in the test log.`;
+  }catch(x){res.text='No answer within 2 minutes, so most likely not supported by this dongle firmware ('+(e.fwv||'unknown')+'). Harmless.'}},'Mode 06');
  tl('Mode 06: '+res.text);ls.set('dakM06',{at:res.at,answered:res.ok?1:0,text:res.text,raw:res.raw||null});
  $('m06Txt').textContent=res.text;$('m06Btn').disabled=false;
 }
 $('m06Btn').addEventListener('click',m06Probe);
+// Idle profile: RPM straight from the dongle (command 3C 01, about 10 readings a second) plus battery voltage, for 3 minutes.
+// Catches short dips that the normal gauges (one RPM reading every couple of seconds) miss. Read-only.
+let idleRun=null;
+async function idleProfile(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(!e.dongleRpm){toast('This needs the Maddox in Innova mode');return}
+ if(idleRun){idleRun.cancel=true;return}
+ const R=idleRun={cancel:false},say=t=>$('idleTxt').innerHTML=t,secs=window.__idleSecs||180,pts=[],volts=[];$('idleBtn').textContent='Stop';
+ let cmp='';
+ await job(async()=>{
+  try{const a=await e.dongleRpm(),b=await e.send('010C',3000),c=await e.dongleRpm();const l=(b[0]||'').replace(/\s/g,'');
+   if(l.startsWith('410C')){const p=(parseInt(l.slice(4,6),16)*256+parseInt(l.slice(6,8),16))/4;cmp=`RPM check: dongle 3C said ${a} and ${c}, engine computer PID 0C said ${Math.round(p)}.`;tl(cmp)}}catch(x){tl('RPM source check: '+x.message)}
+  const t0=Date.now();let lastV=0;
+  while(!R.cancel&&Date.now()-t0<secs*1000){
+   try{const r=await e.dongleRpm();pts.push([Date.now()-t0,r])}catch(x){}
+   if(Date.now()-lastV>1000){lastV=Date.now();try{volts.push([lastV-t0,await e.battV()])}catch(x){}}
+   const n=pts.length,last=n?pts[n-1][1]:null;
+   if(n%10===0)say(`Recording idle… <b>${Math.ceil((secs*1000-(Date.now()-t0))/1000)} s</b> left · ${last!=null?last+' rpm':'–'} · ${n} readings`);
+   await O.sleep(60)}
+ },'idle profile');
+ idleRun=null;$('idleBtn').textContent='Start idle profile';
+ if(pts.length<20){say('Not enough RPM readings came back ('+pts.length+'). Is the engine running?');return}
+ const rs=pts.map(p=>p[1]),srt=rs.slice().sort((a,b)=>a-b),med=srt[Math.floor(srt.length/2)],dur=(pts[pts.length-1][0]-pts[0][0])/1000;
+ const dips=[];let inDip=null;
+ pts.forEach(([t,r])=>{if(r<med-100){if(!inDip)inDip={t,min:r,end:t};else{inDip.min=Math.min(inDip.min,r);inDip.end=t}}else if(inDip){dips.push(inDip);inDip=null}});if(inDip)dips.push(inDip);
+ const vs=volts.map(v=>v[1]),text=`${pts.length} RPM readings over ${Math.round(dur)} s (${(pts.length/dur).toFixed(1)} per second). Median ${med} rpm, lowest ${srt[0]}, highest ${srt[srt.length-1]}. ${dips.length} dip${dips.length===1?'':'s'} of 100+ rpm below median${dips.length?': '+dips.slice(0,12).map(d=>`${(d.t/1000).toFixed(1)} s to ${d.min} rpm (${Math.round(d.end-d.t)} ms)`).join(', '):''}.${vs.length?` Battery ${Math.min(...vs).toFixed(2)}–${Math.max(...vs).toFixed(2)} V.`:''} ${cmp}`;
+ tl('Idle profile: '+text);
+ const h=ls.get('dakIdle',[]);h.push({at:Date.now(),text,med,min:srt[0],dips:dips.length,rps:+(pts.length/dur).toFixed(1)});ls.set('dakIdle',h.slice(-10));
+ if(st.rec)(st.rec.idle=st.rec.idle||[]).push({at:Date.now(),rpm:pts,volts});
+ say(`<div class="res"><div>Median<br><b>${med} rpm</b></div><div>Lowest<br><b>${srt[0]} rpm</b></div><div>Dips<br><b>${dips.length}</b></div></div><div class="sub" style="margin-top:6px">${esc(text)}</div>`);
+}
+$('idleBtn').addEventListener('click',idleProfile);
 // Experimental, read-only: Chrysler KWP service 21, local ID 18 (transmission temp on 2006-era Dakota PCMs, per OBDb captures),
 // sent through the same single-read command. Counts only if the reply echoes 61 18.
 async function ttProbe(){
@@ -318,6 +350,18 @@ async function ttProbe(){
  tl('Trans temp probe (21 18): '+txt);ls.set('dakTT',{at:Date.now(),text:txt});$('ttTxt').textContent=txt;$('ttBtn').disabled=false;
 }
 $('ttBtn').addEventListener('click',ttProbe);
+async function oemDisc(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(!e.oemDiscover){toast('This needs the Maddox in Innova mode');return}
+ $('oemBtn').disabled=true;$('oemTxt').textContent='Asking the dongle for every OEM item it supports…';let res;
+ await job(async()=>{try{res=await e.oemDiscover()}catch(x){res={ok:false,text:'No answer: '+x.message}}},'OEM discovery');
+ let txt;
+ if(!res.ok)txt=`Refused: ${res.text}${res.raw?' (raw '+res.raw+')':''}. That was expected on this dongle; it's harmless.`;
+ else{txt=`${res.ids.length} item ids came back. `+res.vals.map(v=>v.err?`${v.name}: ${v.err}`:`${v.name} = ${v.value}`).join('; ');res.vals.forEach(v=>tl(`OEM ${v.name}: ${v.err||v.value} [raw ${v.raw||''}]`))}
+ tl('OEM discovery (61 01): '+txt+(res.raw?' [raw '+res.raw+']':''));ls.set('dakOEM',{at:Date.now(),text:txt,raw:res.raw||null});
+ $('oemTxt').textContent=txt;$('oemBtn').disabled=false;
+}
+$('oemBtn').addEventListener('click',oemDisc);
 
 $('sweepBtn').addEventListener('click',pidSweep);setTimeout(drawBatt,0);
 function recKeys(){return O.PIDS.filter(p=>!st.sup||st.sup.has(p.pid)).map(p=>p.key)}
@@ -376,14 +420,16 @@ function liveDraw(){drawRec();if(st.cur!=='dash')return;alertCard();if(st.phone)
 setInterval(liveDraw,600);
 
 // ---------- codes ----------
-async function readCodesInn(quiet,bg){
+async function readCodesInn(quiet,bg,full){
  const e=st.elm;const items=[],mods=[],scan=[];let n=0;
  if(st.scanning){toast('A code scan is already running');return}
  st.scanning=true;const show=t=>{st.scanMsg=t;$('codeWhen').textContent=t;alertCard()};
  try{
   log(bg?'Code scan running in the background, between live readings…':'Scanning every module the dongle knows (about a minute)…');
   let list;try{list=await job(()=>e.modules(),'code scan: module list')}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
-  const absent=new Set(ls.get('dakAbsent',[]));
+  const AB=ls.get('dakAbsent2',{}),week=7*24*3600e3;for(const k in AB)if(Date.now()-AB[k]>week)delete AB[k];
+  if(full){for(const k in AB)delete AB[k];log('  Full scan: asking every module, including ones that did not answer before')}
+  const absent=new Set(Object.keys(AB).map(Number));
   {const skip=list.filter(m=>absent.has(m.id));if(skip.length){log(`  Skipping ${skip.length} module(s) that never answer: ${skip.map(m=>O.modName(m.id)).join(', ')}`);skip.forEach(m=>scan.push({name:O.modName(m.id),status:'skipped',codes:[]}))}list=list.filter(m=>!absent.has(m.id))}
   for(const m of list){
    if(st.elm!==e)break;
@@ -394,17 +440,17 @@ async function readCodesInn(quiet,bg){
     try{r=await e.moduleCodes(m)}catch(x){err=x.message}}},'code scan: '+name);
    const row={name,status:'',codes:[]};scan.push(row);
    if(!r){row.status='timeout';log(`  ${name}: no reply (${err})`)}
-   else if(!r.ok){row.status='absent';absent.add(m.id);log(`  ${name}: no answer (may not be on this truck)`)}
+   else if(!r.ok){row.status='absent';absent.add(m.id);AB[m.id]=AB[m.id]||Date.now();log(`  ${name}: the dongle reports no response from this module (probably not installed; skipped for 7 days, or until a full scan)`)}
    else{row.status=r.codes.length?'codes':'clean';row.codes=r.codes;mods.push({...m,name,codes:r.codes});
     log(`  ${name}: ${r.codes.length?r.codes.map(c=>c.d+(c.active?' active':' stored')+' (status 0x'+c.status.toString(16).padStart(2,'0')+')').join(', '):'no codes'}`);
     for(const c of r.codes)items.push({d:c.d,cls:c.active?'active':'stored',lab:c.active?'Active':'Stored',mod:name+' · status 0x'+c.status.toString(16).padStart(2,'0')})}
-   if(r&&r.ok)absent.delete(m.id);ls.set('dakAbsent',[...absent]);
+   if(r&&r.ok){absent.delete(m.id);delete AB[m.id]}ls.set('dakAbsent2',AB);
    if(bg)await O.sleep(15000); // let the gauges run between modules
   }
  }finally{st.scanning=false;st.scanMsg=''}
  if(st.elm!==e)return;
  st.innMods=mods;
- st.codes={stored:items.filter(i=>/PCM/.test(i.mod)).map(i=>i.d),pending:[],perm:[],items,scan,at:Date.now()};st.ff=null;
+ st.codes={stored:items.filter(i=>/PCM/.test(i.mod)).map(i=>i.d),pending:[],perm:[],items,scan,at:Date.now()};codeHist({at:Date.now(),kind:'scan',codes:items.map(i=>i.d+' '+i.lab.toLowerCase()+' ('+i.mod+')'),incomplete:scan.filter(r=>r.status==='timeout').map(r=>r.name)});st.ff=null;
  log(`Codes: ${items.length} found in ${mods.length} modules that answered`);
  if(!quiet)toast('Codes read');drawCodes();route();alertCard();
 }
@@ -430,7 +476,7 @@ function drawCodes(){
  $('codeWhen').textContent='Read at '+new Date(c.at).toLocaleTimeString()+(st.demo?' from the demo truck':'');
  const all=c.items?c.items.map(i=>[i.d,i.cls,i.lab,i.mod]):[...c.stored.map(d=>[d,'active','Stored']),...c.pending.map(d=>[d,'pending','Pending']),...c.perm.map(d=>[d,'stored','Permanent'])];
  $('codeList').innerHTML=all.length?all.map(([d,cls,lab,mod])=>{const t=O.DTC_TXT[d];return `<details class="code"><summary><span class="cid">${esc(d)}</span><span><b>${t?esc(t):esc(O.DTC_AREA(d))+' code'}</b><div class="sub">${esc(mod||O.DTC_AREA(d))}</div></span><span class="tag ${cls}">${lab}</span></summary><div class="cbody"><div><h4>What the status means</h4><p>${lab==='Active'?'The fault is happening right now.':mod&&lab==='Stored'?'Seen before, not happening right now.':lab==='Stored'?'Confirmed fault. Usually turns on the check engine light.':lab==='Pending'?'Seen once. It becomes Stored if it happens again on another drive.':'Can only be erased by the truck itself after it passes the self-test.'}</p></div><div><h4>Next step</h4><p>${t?'':'No built-in note for this exact code yet. '}Ask Claude for likely causes and what to check on a 4.7L.</p><button data-ask="${esc(d)}|${lab}" style="margin-top:8px">Copy question for Claude</button></div></div></details>`}).join(''):`<div class="card"><b class="ok">No codes.</b> <span class="sub">${c.items?'No module reported a code.':'Stored, pending and permanent all empty.'}</span></div>`;
- $('codeList').insertAdjacentHTML('beforeend',c.scan?`<div class="card"><b>Modules scanned</b><dl style="margin-top:8px">${c.scan.map(s=>`<dt>${esc(s.name)}</dt><dd class="${s.status==='codes'?'warn':s.status==='timeout'?'bad':''}">${s.status==='codes'?s.codes.length+' code'+(s.codes.length>1?'s':''):s.status==='clean'?'No codes':s.status==='absent'?'Not on this truck':s.status==='skipped'?'Skipped (never answers)':'No reply. Scan again'}</dd>`).join('')}</dl></div>`:'');
+ $('codeList').insertAdjacentHTML('beforeend',c.scan?`<div class="card"><b>Modules scanned</b><dl style="margin-top:8px">${c.scan.map(s=>`<dt>${esc(s.name)}</dt><dd class="${s.status==='codes'?'warn':s.status==='timeout'?'bad':''}">${s.status==='codes'?s.codes.length+' code'+(s.codes.length>1?'s':''):s.status==='clean'?'No codes':s.status==='absent'?'No response (likely not installed)':s.status==='skipped'?'Skipped (no response last time)':'No reply. Scan again'}</dd>`).join('')}</dl></div>`:'');
  $('ff').innerHTML=st.ff&&Object.keys(st.ff).length?`<dl>${Object.entries(st.ff).map(([k,v])=>`<dt>${K(k).label}</dt><dd>${esc(fmt(k,v))} ${K(k).unit}</dd>`).join('')}</dl>`:(c.stored.length?'The truck sent no freeze frame.':'None, because there are no stored engine codes.');
 }
 function drawMon(){
@@ -442,10 +488,12 @@ $('codeList').addEventListener('click',async e=>{const b=e.target.closest('[data
  const q=`2008 Dodge Dakota 4.7L V8, about 144k miles. Engine code ${d} (${lab.toLowerCase()})${O.DTC_TXT[d]?': '+O.DTC_TXT[d]:''}. What does it mean on this truck, what are the likely causes from most to least common, and what should I check first?`+(st.ff&&Object.keys(st.ff).length?'\nFreeze frame: '+Object.entries(st.ff).map(([k,v])=>K(k).label+' '+fmt(k,v)+' '+K(k).unit).join(', '):'');
  try{await navigator.clipboard.writeText(q);toast('Copied. Paste it into Claude')}catch(x){toast('Copy failed')}});
 $('readBtn').addEventListener('click',()=>readCodes(false));
+$('fullScanBtn').addEventListener('click',()=>{if(!st.elm||st.elm.kind!=='innova'){toast('Full scan needs the Maddox in Innova mode');return}readCodesInn(false,false,true)});
 $('clrBtn').addEventListener('click',()=>{if(!st.elm){toast('Connect first');return}
  if(st.elm.kind==='innova'){const ms=(st.innMods||[]).filter(m=>m.codes.length&&!O.NO_ERASE.has(m.id));if(!ms.length){toast('Read codes first. Nothing to erase.');return}
   ask('Erase codes in '+ms.length+' module'+(ms.length>1?'s':'')+'?',ms.map(m=>m.name+': '+m.codes.map(c=>c.d).join(', ')).join(' · ')+'. Active faults come right back. Erasing engine codes resets the emissions monitors. Key On, engine off is best.','Erase codes',async()=>{
    await job(async()=>{for(const m of ms){try{const ok=await st.elm.moduleErase(m);log(`Erase ${m.name}: ${ok?'done':'refused'}`)}catch(x){log(`Erase ${m.name}: ${x.message}`)}}});
+   codeHist({at:Date.now(),kind:'erase',modules:ms.map(m=>m.name),codes:ms.flatMap(m=>m.codes.map(c=>c.d))});
    await readCodes(true);toast('Erase finished. See the code list.')});return}
  ask('Clear all engine codes?','This turns off the check engine light and erases freeze frame data. The emissions monitors reset too, so the truck would fail a smog check until it has been driven for a few days. Engine off, key On is best.','Clear codes',async()=>{await job(async()=>{try{const r=await st.elm.send('04',5000);log('Clear → '+r.join(' '))}catch(e){log('Clear: '+e.message)}});await readCodes(true);toast('Codes cleared')})});
 
@@ -461,7 +509,7 @@ $('presets').addEventListener('click',e=>{const p=e.target.dataset.p;if(p===unde
 // ---------- logs, CSV, summary ----------
 const dur=ms=>{const s=Math.round(ms/1000);return s<60?s+' s':Math.floor(s/60)+' min'+(s%60?' '+s%60+' s':'')};
 function csv(l){
- const head=['local time','time (UTC)','seconds',...l.keys.map(k=>K(k).label+(K(k).unit?' ('+K(k).unit+')':'')),'mark'];
+ const head=['local time','time (UTC)','seconds',...l.keys.map(k=>K(k).label+' ('+[K(k).unit,'PID '+K(k).pid].filter(Boolean).join(', ')+')'),'mark'];
  const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
  const marks=[...(l.marks||[])].sort((a,b)=>a.t-b.t);
  const rows=l.rows.map(r=>{const m=marks.length&&marks[0].t<=r[0]?marks.shift().note:'';return [loc(r[0]),new Date(r[0]).toISOString(),((r[0]-l.start)/1000).toFixed(1),...r.slice(1).map((v,i)=>v==null?'':typeof v==='number'?v.toFixed(Math.max(K(l.keys[i]).dp??0,1)):v),m]});
@@ -479,17 +527,21 @@ function json(l){
   note:'Each row holds only values read fresh since the previous row. A missing key means not read in that second, not zero.',
   sensors:sens,
   rows:l.rows.map(r=>{const o={t:loc(r[0]),s:+((r[0]-l.start)/1000).toFixed(1)};r.slice(1).forEach((v,i)=>{if(v!=null)o[l.keys[i]]=v});return o}),
+  samples_note:'samples = every single reading with its exact time: [milliseconds after start, sensor key, value]. RPM here is PID 0C from the engine computer.',samples:l.samples||null,
   marks:marks.map(m=>({t:loc(m.t),s:+((m.t-l.start)/1000).toFixed(1),note:m.note})),
   codes:l.codes||null,monitors:l.mon||null,info:l.info||null,
-  tests:l.tests||null,health:l.health||null,page_version:l.ver||null,adapter_firmware:l.fw||null,report:summary(l,true),connection_log:l.clog||null,raw_frames:l.trace||null},null,1);
+  tests:l.tests||null,idle_profiles:l.idle||null,health:l.health||null,page_version:l.ver||null,adapter_firmware:l.fw||null,report:summary(l,true),connection_log:l.clog||null,raw_frames:l.trace||null},null,1);
 }
 function loc(t){const d=new Date(t),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`}
 const fname=l=>'dakota-'+loc(l.start).slice(0,16).replace(' ','-').replace(':','')+'-'+l.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
 function linkStats(){const e=st.elm;if(!e||!e.stat)return null;const s=e.stat;return {replies:s.n,avg_ms:s.n?Math.round(s.sum/s.n):null,max_ms:Math.round(s.max),timeouts:s.timeouts,checksum_errors:e.bad||0}}
-function testsNow(){return {link:linkStats(),battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null),trans_probe:ls.get('dakTT',null)}}
+// Every scan and every erase is kept (last 60), so codes erased today still show in the history and in exports.
+function codeHist(e){const h=ls.get('dakCodeHist',[]);h.push(e);ls.set('dakCodeHist',h.slice(-60))}
+function histLines(from,to){return ls.get('dakCodeHist',[]).filter(e=>e.at>=from&&e.at<=to).map(e=>`${loc(e.at)} ${e.kind==='erase'?'ERASED in '+e.modules.join(', ')+': '+e.codes.join(', '):'scan: '+(e.codes.length?e.codes.join(', '):'no codes')+(e.incomplete&&e.incomplete.length?' (incomplete, no reply from '+e.incomplete.join(', ')+')':'')}`)}
+function testsNow(){return {link:linkStats(),battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null),idle:ls.get('dakIdle',[]).slice(-3),trans_probe:ls.get('dakTT',null),oem:ls.get('dakOEM',null)}}
 function summary(l,full){
  const pad=(s,n)=>String(s).padEnd(n),lines=[],f2=v=>v!=null?v.toFixed(2)+' V':'–';
- lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:'')+' · page version '+(l&&l.ver?l.ver:VER)+(l&&l.ver&&l.ver!==VER?' (recorded), exported with '+VER:'')+(l&&l.fw?' · dongle firmware '+l.fw:''));
+ const vin=l?(l.info&&l.info.vin):st.info.vin;lines.push('2008 Dodge Dakota 4.7L V8'+(vin?' · VIN '+vin:'')+' · page version '+(l&&l.ver?l.ver:VER)+(l&&l.ver&&l.ver!==VER?' (recorded), exported with '+VER:'')+(l&&l.fw?' · dongle firmware '+l.fw:''));
  const hl=l?(l.health||null):(full&&window.healthLines?healthLines():null);if(full&&hl){lines.push('','TRUCK HEALTH',...hl,'')}
  if(l){lines.push(`Log: ${l.name} · ${loc(l.start)} to ${loc(l.end||Date.now())}${l.odo?' · odometer '+l.odo.toLocaleString()+' mi':''} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
   lines.push(pad('Sensor',36)+pad('min',10)+pad('avg',10)+pad('max',10)+pad('readings',10)+'every');
@@ -499,19 +551,22 @@ function summary(l,full){
  else{lines.push('Live readings right now'+(st.demo?' · DEMO DATA':''));lines.push('');active().forEach(k=>lines.push(pad(K(k).label,30)+fmt(k,st.vals[k])+' '+K(k).unit))}
  const c=l?l.codes:st.codes,m=l?l.mon:st.mon; // a saved recording only ever shows what was true when it was recorded
  lines.push('');
- if(c&&c.items){lines.push('All-module code scan'+(c.at?' at '+loc(c.at):'')+': '+(c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()+' ('+i.mod+')').join(', '):'no codes in any module'));
-  if(full&&c.scan)lines.push('Modules: '+c.scan.map(r=>`${r.name} = ${r.status==='clean'?'no codes':r.status==='codes'?r.codes.map(x=>x.d+' 0x'+x.status.toString(16).padStart(2,'0')).join(' '):r.status==='absent'?'did not answer':r.status==='skipped'?'skipped (never answers)':'timed out'}`).join('; '))}
+ if(c&&c.items){lines.push('All-module code scan'+(c.at?' at '+loc(c.at):'')+': '+(c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()+' ('+i.mod+')').join(', '):(c.scan&&c.scan.some(r=>r.status==='timeout')?'no codes in the modules that answered, but the scan was INCOMPLETE (no reply from '+c.scan.filter(r=>r.status==='timeout').map(r=>r.name).join(', ')+')':'no codes in the modules that answered')));
+  if(full&&c.scan)lines.push('Modules: '+c.scan.map(r=>`${r.name} = ${r.status==='clean'?'no codes':r.status==='codes'?r.codes.map(x=>x.d+' 0x'+x.status.toString(16).padStart(2,'0')).join(' '):r.status==='absent'?'no response (likely not installed)':r.status==='skipped'?'skipped (no response last time)':'timed out'}`).join('; '))}
  lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
  if(m)lines.push('Check engine light: '+(m.mil?'ON':'off')+' · Monitors not ready: '+(m.list.filter(x=>x.status==='Not ready').map(x=>x.name).join(', ')||'none'));
- const T=l?(l.tests||{battery:[],alternator:[]}):testsNow();if(l&&!l.tests)lines.push('(This recording was made before test results were saved with recordings.)');
+ const T=l?(l.tests||{battery:[],alternator:[]}):testsNow();const when=at=>!l||!at?'':at>=l.start&&at<=(l.end||Date.now())?' [this recording]':' [carried over from earlier]';if(l&&!l.tests)lines.push('(This recording was made before test results were saved with recordings.)');
  if(T.link)lines.push(`Bluetooth link: ${T.link.replies} replies, average ${T.link.avg_ms} ms, slowest ${T.link.max_ms} ms, ${T.link.timeouts} timeouts, ${T.link.checksum_errors} bad frames`);
- if(T.battery.length)lines.push('Battery checks: '+T.battery.map(r=>`${loc(r.at)} rest ${f2(r.rest)}, cranking low ${f2(r.crank)}, charging ${f2(r.charge)}`).join('; '));
- if(T.alternator.length)lines.push('Alternator tests: '+T.alternator.map(r=>`${loc(r.at)} idle ${f2(r.idle)}, 2000 rpm ${f2(r.high)}, idle+load ${f2(r.load)}${r.verdict?' ('+r.verdict+')':''}`).join('; '));
+ if(T.battery.length)lines.push('Battery checks: '+T.battery.map(r=>`${loc(r.at)}${when(r.at)} rest ${f2(r.rest)}, cranking low ${f2(r.crank)}, charging ${f2(r.charge)}`).join('; '));
+ if(T.alternator.length)lines.push('Alternator tests: '+T.alternator.map(r=>`${loc(r.at)}${when(r.at)} idle ${f2(r.idle)}, 2000 rpm ${f2(r.high)}, idle+load ${f2(r.load)}${r.verdict?' ('+r.verdict+')':''}`).join('; '));
  if(full){
-  if(T.service_checks)lines.push(`Service checks ${loc(T.service_checks.at)}: `+T.service_checks.out.map(o=>`${o.name} ${o.text}${o.raw?' [raw '+o.raw+']':''}`).join('; '));
-  if(T.sweep)lines.push(`Sensor sweep ${loc(T.sweep.at)}: computer lists ${JSON.stringify(T.sweep.lists)}, ${T.sweep.read} sensors read`+(T.sweep.fails.length?', failures: '+T.sweep.fails.join('; '):''));
-  if(T.trans_probe)lines.push(`Trans temp probe ${loc(T.trans_probe.at)}: ${T.trans_probe.text}`);
-  if(T.mode06)lines.push(`Mode 06 ${loc(T.mode06.at)}: ${T.mode06.text||(T.mode06.answered?'answered':'no answer')}${T.mode06.raw?' [raw '+T.mode06.raw+']':''}`);
+  {const day=24*3600e3,from=l?l.start-day:Date.now()-7*day,to=l?(l.end||Date.now()):Date.now(),hl=l&&l.codeHist?l.codeHist:histLines(from,to);if(hl.length)lines.push('Code history (scans and erases'+(l?', from a day before this recording to its end':', last 7 days')+'): '+hl.join('; '))}
+  if(T.service_checks)lines.push(`Service checks ${loc(T.service_checks.at)}${when(T.service_checks.at)}: `+T.service_checks.out.map(o=>`${o.name} ${o.text}${o.raw?' [raw '+o.raw+']':''}`).join('; '));
+  if(T.sweep)lines.push(`Sensor sweep ${loc(T.sweep.at)}${when(T.sweep.at)}: computer lists ${JSON.stringify(T.sweep.lists)}, ${T.sweep.read} sensors read`+(T.sweep.fails.length?', failures: '+T.sweep.fails.join('; '):''));
+  if(T.idle&&T.idle.length)lines.push('Idle profiles (RPM from the dongle, command 3C): '+T.idle.map(r=>`${loc(r.at)}${when(r.at)} ${r.text}`).join('; '));
+  if(T.oem)lines.push(`OEM item discovery ${loc(T.oem.at)}${when(T.oem.at)}: ${T.oem.text}`);
+  if(T.trans_probe)lines.push(`Trans temp probe ${loc(T.trans_probe.at)}${when(T.trans_probe.at)}: ${T.trans_probe.text}`);
+  if(T.mode06)lines.push(`Mode 06 ${loc(T.mode06.at)}${when(T.mode06.at)}: ${T.mode06.text||(T.mode06.answered?'answered':'no answer')}${T.mode06.raw?' [raw '+T.mode06.raw+']':''}`);
  }
  const notes=ls.get('dakNotes','');if(notes)lines.push('','My notes: '+notes);
  if(full){const cl=l?(l.clog||[]):logLines;if(cl.length){lines.push('','Connection and test log (last '+cl.length+' lines):',...cl)}}
@@ -545,7 +600,13 @@ $('shareBtn').addEventListener('click',()=>{const l=curLog();l?share(l):toast('P
 $('dlBtn').addEventListener('click',()=>{const l=curLog();l?download(fname(l),csv(l)):toast('Pick a saved log to download')});
 
 // ---------- truck info ----------
-function drawInfo(){const i=st.info;$('truckDl').innerHTML=[['Vehicle','2008 Dodge Dakota'],['Engine','4.7L V8'],['VIN',i.vin||'Read after connecting'],['Protocol',i.protocol||'Detected after connecting'],['Adapter',i.adapter||'–'],['Battery at the plug',i.battery||'–']].map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}
+const verN=v=>(v||'').replace(/[^0-9.]/g,'').split('.').map(Number);
+const verLt=(a,b)=>{const x=verN(a),y=verN(b);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)<(y[i]||0)}return false};
+function dongleRows(){const e=st.elm&&st.elm.kind==='innova'?st.elm:null,d=e?{name:st.tr&&st.tr.dev&&st.tr.dev.name,boot:e.boot,fw:e.fwv,db:e.db}:ls.get('dakDongle',null);if(!d)return [];
+ if(e)ls.set('dakDongle',d);
+ return [['Dongle',(d.name||'unknown name')+(e?'':' (last connected)')],['Dongle bootloader',d.boot||'–'],['Dongle firmware',d.fw||'–'],...(d.db?[['Dongle database',d.db]]:[]),
+  ['Mode 06 (misfire counts)',d.fw?(verLt(d.fw,'01.06.03')?'Firmware '+d.fw+' is below 01.06.03, the version RS2 needs before it uses Mode 06. An official update may be offered in RS2; not verified.':'Firmware is at or above RS2\'s 01.06.03 threshold'):'–']]}
+function drawInfo(){const i=st.info;$('truckDl').innerHTML=[['Vehicle','2008 Dodge Dakota'],['Engine','4.7L V8'],['VIN',i.vin||'Read after connecting'],['Protocol',i.protocol||'Detected after connecting'],['Adapter',i.adapter||'–'],['Battery at the plug',i.battery||'–'],...dongleRows()].map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}
 $('notes').value=ls.get('dakNotes','');$('notes').addEventListener('input',()=>ls.set('dakNotes',$('notes').value));
 $('vinCopy').addEventListener('click',async()=>{if(!st.info.vin){toast('Connect first to read the VIN');return}try{await navigator.clipboard.writeText(st.info.vin);toast('VIN copied')}catch(e){toast(st.info.vin)}});
 
@@ -614,7 +675,7 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 28. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 29. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 // Screen off or app switched while recording: note it in the log, and take the wake lock back when the page returns.
 document.addEventListener('visibilitychange',async()=>{
  const r=st.rec,now=Date.now();

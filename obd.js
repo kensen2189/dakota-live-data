@@ -287,8 +287,12 @@ class INN{
  async init(){
   const L=this.log,info={};
   L('Innova mode: saying hello the way RepairSolutions2 does');
-  const v=await this.cmd(0xe1,[],5000);const tx=v.d.map(x=>x>=32&&x<127?String.fromCharCode(x):' ').join('').trim().split(/\s+/);
-  this.fw=tx.join(' / ');info.adapter='Innova protocol, firmware '+this.fw;L('Dongle firmware: '+this.fw);
+  const v=await this.cmd(0xe1,[],5000);
+  // E1 body = three 16-byte ASCII fields: bootloader, firmware, database (per the RS2 app's code)
+  const fld=i=>v.d.slice(i*16,i*16+16).map(x=>x>=32&&x<127?String.fromCharCode(x):'').join('').trim();
+  this.boot=fld(0);this.fwv=fld(1);this.db=fld(2);
+  this.fw=['bootloader '+(this.boot||'?'),'firmware '+(this.fwv||'?')].concat(this.db?['database '+this.db]:[]).join(', ');
+  info.adapter='Innova protocol, '+this.fw;L('Dongle '+this.fw);
   try{await this.cmd(0x47,[],4000)}catch(e){L('  0x47: '+e.message)}
   try{await this.cmd(0x48,[],12000)}catch(e){L('  0x48: '+e.message+' (continuing)')}
   try{const r=await this.cmd(0x40,[],6000);this.vin=r.d.map(x=>String.fromCharCode(x)).join('').replace(/[^A-Z0-9]/g,'');if(this.vin.length>=11){info.vin=this.vin;L('VIN read')}}catch(e){L('VIN: '+e.message)}
@@ -331,12 +335,25 @@ class INN{
  // RPM as the dongle measures it (RS2's alternator test uses this). Reply is thousands of RPM x1000.
  async dongleRpm(){const r=await this.cmd(0x3c,[0x01],1500);if(r.type!==0xda||r.d.length<2)throw new Error('No RPM reading');return (r.d[0]|r.d[1]<<8)}
  // RS2 "Service Checks": 61 asks for an item, a non-zero answer is then fetched with 62. Read-only.
- async svc(id){const r=await this.cmd(0x61,[id,0x04],20000);const raw=r.d.map(hx).join(' ');
-  if(r.type===0xdd)return {text:'Not supported',raw};
-  const ref=r.d[0]|r.d[1]<<8;if(!ref)return {text:'N/A on this truck',raw};
-  const g=await this.cmd(0x62,[r.d[0],r.d[1]],10000);const raw2=g.d.map(hx).join(' ');
-  if(g.type===0xdd)return {text:'N/A (refused)',raw:raw+' | '+raw2};
-  return {text:'Answered: '+raw2,raw:raw+' | '+raw2}}
+ // OEM items (RS2: GET_OEM_SUPPORTED_PIDS = 61, GET_OEM_PID_DATA = 62). The id goes as LE16 (0x19,0x04 = item 0x0419).
+ // A 62 reply holds 10-byte records: id LE16 + 8-byte little-endian IEEE double.
+ // Like RS2: on C2 06 (process not ready) wait 1 s and ask again, up to 2 times.
+ async cmdReady(c,data,ms){let r;for(let t=0;t<3;t++){r=await this.cmd(c,data,ms);if(!(r.type===0xdd&&r.d[0]===0xc2&&r.d[1]===0x06))return r;if(t<2)await sleep(1000)}r.notReady=true;return r}
+ oemVals(d){const out=[];for(let i=0;i+10<=d.length;i+=10){const id=d[i]|d[i+1]<<8,v=new DataView(new Uint8Array(d.slice(i+2,i+10)).buffer).getFloat64(0,true);out.push({id,name:OEM_NAME(id),value:v})}return out}
+ async svc(id){const r=await this.cmdReady(0x61,[id,0x04],20000);const raw=r.d.map(hx).join(' ');
+  if(r.type===0xdd)return {text:r.notReady?'Dongle not ready (vehicle link). Try again with live data stopped, after connecting has finished':dongleErr(r.d),raw};
+  const ref=r.d[0]|r.d[1]<<8;if(!ref)return {text:'N/A on this truck (dongle reports it unsupported)',raw};
+  const g=await this.cmdReady(0x62,[r.d[0],r.d[1]],10000);const raw2=g.d.map(hx).join(' ');
+  if(g.type===0xdd)return {text:g.notReady?'Dongle not ready (vehicle link)':dongleErr(g.d),raw:raw+' | '+raw2};
+  const vals=this.oemVals(g.d);
+  return {text:vals.length?'Answered: '+vals.map(x=>x.name+' = '+x.value).join(', '):'Answered: '+raw2,raw:raw+' | '+raw2}}
+ // Experimental: ask for ALL OEM items at once (61 [01], RS2's "all ids" payload). RS2 never sends this to Dongle425, so a refusal is expected.
+ async oemDiscover(){const r=await this.cmdReady(0x61,[0x01],20000);const raw=hx(r.type)+' '+r.d.map(hx).join(' ');
+  if(r.type===0xdd)return {ok:false,raw,text:r.notReady?'Dongle not ready (vehicle link)':dongleErr(r.d)};
+  const ids=[];for(let i=0;i+1<r.d.length;i+=2){const id=r.d[i]|r.d[i+1]<<8;if(id)ids.push(id)}
+  const vals=[];for(const id of ids.slice(0,64)){try{const g=await this.cmdReady(0x62,[id&255,id>>8],10000);
+   if(g.type===0xdd)vals.push({id,name:OEM_NAME(id),err:dongleErr(g.d),raw:g.d.map(hx).join(' ')});else vals.push(...this.oemVals(g.d).map(x=>({...x,raw:g.d.map(hx).join(' ')})))}catch(e){vals.push({id,name:OEM_NAME(id),err:e.message})}}
+  return {ok:true,raw,ids,vals}}
  // Streaming live data: up to 8 PIDs per list, the dongle cycles through them on its own.
  streamStart(pids,cb){this.starting=this._start(pids,cb).finally(()=>{this.starting=null});return this.starting}
  async _start(pids,cb){
@@ -452,10 +469,27 @@ const DTC_AREA=d=>{const k=d[0],n=parseInt(d.slice(1,3),10);
  return m[parseInt(d[2],10)]||'Engine';};
 // Modules the page never erases. ORC = airbag control module.
 const NO_ERASE=new Set([4]);
+// Dongle status replies (DD C2 xx), as the RS2 app names them. Only 04 means "not supported"; the others can be temporary.
+const C2={0x07:'upgrade write fail',0x00:'no protocol (not talking to the vehicle yet)',0x02:'no vehicle data',0x03:'invalid parameter',0x04:'not supported',0x05:'general error',0x06:'process not ready (busy or not set up yet)'};
+// OEM item names from RS2's own list (decimal ids).
+const OEM_NAMES={1027:'Mileage',1049:'Brake pad life',1053:'Oil life',1067:'Transmission fluid temp',1071:'Tire pressure LF',1072:'Tire pressure LR',1073:'Tire pressure RF',1074:'Tire pressure RR',
+ 1099:'Tire status LF',1100:'Tire status LR',1101:'Tire status RF',1102:'Tire status RR',1103:'Spare tire pressure',1115:'Tire threshold 1',1116:'Tire threshold 2',1117:'Tire threshold 3',1118:'Tire threshold 4',
+ 1166:'Standard pressure 1',1167:'Standard pressure 2',1168:'Standard pressure 3',1169:'Standard pressure 4'};
+const OEM_NAME=id=>OEM_NAMES[id]||(id>=1447&&id<=1482?'TPMS sensor item '+id:'OEM item '+id+' (0x'+hex(id,2)+')');
+function dongleErr(d){if(d[0]===0xc1)return 'OK';if(d[0]===0xc2)return 'Dongle says: '+(C2[d[1]]||'error '+hex(d[1],1))+' (C2 '+hex(d[1],1)+')';return 'Dongle status '+d.map(x=>hex(x,1)).join(' ')}
 // The Test box only sends read-only commands. Innova frames must be one of the commands seen in RS2's own reads;
 // the 0x80 module tunnel is not allowed here at all. ELM327 text may be AT setup or read-only OBD services.
-const INN_OK={0x05:d=>!d.length,0xe1:d=>!d.length,0x47:d=>!d.length,0x48:d=>!d.length,0x40:d=>!d.length,0x41:d=>!d.length,0x43:d=>!d.length,0x45:d=>!d.length,
- 0x42:d=>d.length>=4&&(d[0]===0x32||d[0]===0x64)&&d[1]===0,0x46:d=>d.length===1&&d[0]<=1,0x3c:d=>d.length===1&&[0,1,2,5].includes(d[0]),0x61:d=>d.length===2,0x62:d=>d.length>=1};
+// Each allowed Innova request is checked byte for byte against what RS2 itself sends.
+const INN_OK={
+ 0x05:d=>!d.length,                        // Mode 06 results (GET_RAW_SID6)
+ 0xe1:d=>!d.length,0x47:d=>!d.length,0x48:d=>!d.length,0x40:d=>!d.length,0x41:d=>!d.length,0x43:d=>!d.length,0x45:d=>!d.length,
+ 0x42:d=>(d.length===4&&d[0]===0x32&&d[1]===0&&d[2]===1)||(d.length>=4&&d.length<=11&&d[0]===0x64&&d[1]===0&&d[2]===1), // mode 01 single read or a stream list of 1-8 PIDs
+ 0x46:d=>d.length===1&&d[0]<=1,            // stream start/stop
+ 0x3c:d=>d.length===1&&(d[0]===1||d[0]===2), // dongle RPM, plug voltage
+ 0x61:d=>d.length===2,0x62:d=>d.length===2 // OEM item lookup/read, one LE16 id
+};
+// ELM327: only these AT commands (no ATPP, which writes the adapter's memory), and read-only OBD services with exact lengths.
+const AT_OK=/^AT(Z|WS|I|@1|RV|DP|DPN|E[01]|L[01]|S[01]|H[01]|SP[0-9A-C]|TP[0-9A-C]|ST[0-9A-F]{2}|AT[0-2]|SH[0-9A-F]{3}|SH[0-9A-F]{6}|CRA|CRA[0-9A-F]{3}|AR|D|CAF[01])$/;
 function checkTest(text){
  const t=text.trim();
  if(/^hex\s/i.test(t)){const b=t.slice(4).trim().split(/[\s,]+/).map(x=>parseInt(x,16));
@@ -466,22 +500,34 @@ function checkTest(text){
   if(!INN_OK[c]||!INN_OK[c](d))return {ok:false,why:'Command '+hex(c,1)+' with these bytes is not on the read-only list'};
   return {ok:true,inn:{c,d}}}
  const u=t.replace(/\s/g,'').toUpperCase();
- if(/^AT[A-Z0-9@]*$/.test(u))return {ok:true};
- if(/^(01|02|09)[0-9A-F]{2,}$|^(03|07|0A)$|^2[12][0-9A-F]{2,4}$/.test(u))return {ok:true};
- return {ok:false,why:'Only read-only requests are allowed here (AT setup, or services 01, 02, 03, 07, 09, 0A, 21, 22)'};
+ if(AT_OK.test(u))return {ok:true};
+ if(/^01([0-9A-F]{2}){1,6}$|^02[0-9A-F]{2}0[0-9A-F]$|^(03|07|0A)$|^09[0-9A-F]{2}$|^06[0-9A-F]{2}$|^21[0-9A-F]{2}$|^22[0-9A-F]{4}$/.test(u))return {ok:true};
+ return {ok:false,why:'Only read-only requests are allowed here (listed AT setup commands, or services 01, 02, 03, 06, 07, 09, 0A, 21 xx, 22 xxxx)'};
 }
 // SAE J1979 Mode 06 on CAN: records of OBDMID, TID, unit/scaling ID, value, min, max (16-bit each).
-// The body may carry the 46 service byte in front of each OBDMID's records. Returns [] if it doesn't fit that shape.
+// A record counts only if its unit/scaling ID is one J1979 defines; values with IDs 0x81-0xBF are signed.
+// Each record keeps its raw bytes. Misfire counts are "confirmed format" only for OBDMID A2-A9, TID 0C, unit 24 (counts).
+const UAS={0x01:[1,''],0x02:[0.1,''],0x03:[0.01,''],0x04:[0.001,''],0x05:[0.0000305,''],0x06:[0.000305,''],0x07:[0.25,'rpm'],0x08:[0.01,'km/h'],0x09:[1,'km/h'],
+ 0x0a:[0.122,'mV'],0x0b:[0.001,'V'],0x0c:[0.01,'V'],0x0d:[0.00390625,'mA'],0x0e:[0.001,'A'],0x0f:[0.01,'A'],0x10:[1,'ms'],0x11:[100,'ms'],0x12:[1,'s'],0x13:[1,'mOhm'],
+ 0x14:[1,'Ohm'],0x15:[1,'kOhm'],0x16:[0.1,'°C'],0x17:[0.01,'kPa'],0x18:[0.0117,'kPa'],0x19:[0.079,'kPa'],0x1a:[1,'kPa'],0x1b:[10,'kPa'],0x1c:[0.01,'°'],0x1d:[0.5,'°'],
+ 0x1e:[0.0000305,'λ'],0x1f:[0.05,'A/F'],0x20:[0.0039062,''],0x21:[1,'mHz'],0x22:[1,'Hz'],0x23:[1,'kHz'],0x24:[1,'counts'],0x25:[1,'km'],0x26:[0.1,'mV/ms'],0x27:[0.01,'g/s'],
+ 0x28:[1,'g/s'],0x29:[0.25,'Pa/s'],0x2a:[0.001,'kg/h'],0x2b:[1,'switches'],0x2c:[0.01,'g/cyl'],0x2d:[0.01,'mg/stroke'],0x2e:[1,''],0x2f:[0.01,'%'],0x30:[0.001526,'%'],
+ 0x31:[0.001,'L'],0x32:[0.0000305,'in'],0x33:[0.00024414,'λ'],0x34:[1,'min'],0x35:[10,'ms'],0x36:[0.01,'g'],0x37:[0.1,'g'],0x38:[1,'g'],0x39:[0.01,'%'],0x3a:[0.001,'g'],0x3b:[0.0001,'g'],
+ 0x3c:[0.1,'µs'],0x3d:[0.01,'mA'],0x3e:[0.00006103516,'mm²'],0x3f:[0.01,'L'],0x41:[0.01,'kPa'],0x42:[0.001,'kPa'],0x43:[0.1,''],0x44:[0.1,''],0x45:[0.01,'kPa'],0x46:[0.001,'kPa']};
+const uasOf=u=>UAS[u]||(u>=0x81&&u<=0xbf?UAS[u-0x80]:null);
 function parseMode06(d){
- // Walk the body; at each record boundary a 46 byte may be a service byte or a real OBDMID, so try both and keep the reading that uses every byte.
  const memo=new Map();
+ const rec=i=>{const u=d[i+2];if(!uasOf(u)||d[i]===0||d[i+1]===0)return null;const sg=u>=0x81,g=k=>{const x=d[i+k]<<8|d[i+k+1];return sg&&x>0x7fff?x-0x10000:x};
+  const [sc,unit]=uasOf(u),val=g(3),min=g(5),max=g(7);
+  return {mid:d[i],tid:d[i+1],uas:u,val,min,max,unit,scaled:+(val*sc).toPrecision(6),smin:+(min*sc).toPrecision(6),smax:+(max*sc).toPrecision(6),
+   pass:val>=min&&val<=max,raw:d.slice(i,i+9).map(x=>hex(x,1)).join(' '),confirmed:d[i]>=0xa2&&d[i]<=0xa9&&d[i+1]===0x0c&&u===0x24}};
  const go=i=>{if(i===d.length)return [];if(memo.has(i))return memo.get(i);let r=null;
   if(d[i]===0x46){const t=go(i+1);if(t)r=t}
-  if(!r&&d.length-i>=9){const t=go(i+9);if(t){const g=k=>d[i+k]<<8|d[i+k+1];r=[{mid:d[i],tid:d[i+1],uas:d[i+2],val:g(3),min:g(5),max:g(7)},...t]}}
+  if(!r&&d.length-i>=9){const x=rec(i);if(x){const t=go(i+9);if(t)r=[x,...t]}}
   memo.set(i,r);return r};
  return go(0)||[]}
 const MID_NAME=m=>m>=0xa2&&m<=0xa9?'Misfire cylinder '+(m-0xa1):m===0xa1?'Misfire, general':m===0x21?'Catalyst bank 1':m===0x22?'Catalyst bank 2':
  m>=0x01&&m<=0x08?'O2 sensor '+['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'][m-1]:m>=0x41&&m<=0x48?'O2 heater '+['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'][m-0x41]:
  m===0x31?'EGR':m>=0x39&&m<=0x3d?'EVAP':m===0x81?'Fuel system bank 1':m===0x82?'Fuel system bank 2':'Monitor '+hex(m,1);
-window.OBD={parseMode06,MID_NAME,checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
+window.OBD={dongleErr,parseMode06,MID_NAME,checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
 })();

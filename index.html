@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=28">
+<link rel="stylesheet" href="style.css?v=29">
 </head>
 <body>
 <header>
@@ -47,7 +47,7 @@
 </section>
 
 <section id="codes">
- <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Trouble codes</h2><div class="row"><button id="readBtn">Read codes</button><button id="clrBtn">Clear codes</button><button class="pri" data-go="ask">Ask Claude</button></div></div>
+ <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Trouble codes</h2><div class="row"><button id="readBtn">Read codes</button><button id="fullScanBtn" title="Also asks modules that did not answer before">Full scan</button><button id="clrBtn">Clear codes</button><button class="pri" data-go="ask">Ask Claude</button></div></div>
  <p class="sub" id="codeWhen">Connect to the truck, then tap Read codes.</p>
  <div class="codes" id="codeList"></div>
  <div class="card" id="ffCard" style="margin-top:14px"><h2>Freeze frame</h2><div id="ff" class="sub">A snapshot the engine computer saves the moment a check engine code sets. Shown here after reading codes, if there is one.</div></div>
@@ -90,12 +90,23 @@
 <section id="tests">
  <h2>Tests</h2>
  <p class="note">Every test here only <b>reads</b>. Nothing is written to the truck, nothing is switched on or off, and nothing is cleared. Park with the parking brake on.</p>
+ <details class="card guide"><summary><b>Next diagnostic session: what to do</b> <span class="sub">Tap to open</span></summary>
+  <ol>
+   <li><b>Overnight cold start.</b> Before you turn the key, connect and tap <b>Start recording</b>, then wait 30 seconds. Then run the <b>Battery check</b> below and crank when it says to.</li>
+   <li><b>3 minutes idle in Park</b>, accessories off (A/C, blower, lights off). Run the <b>Idle profile</b> below during this.</li>
+   <li><b>Drive 10–15 minutes</b>, with some steady highway speed. Keep the screen on.</li>
+   <li><b>3 minutes warm idle in Park</b>. Run the <b>Idle profile</b> again, then <b>Read Mode 06</b>.</li>
+   <li><b>Electrical load:</b> run the <b>Alternator test</b> (it asks for headlights and blower; add the rear defrost too).</li>
+   <li>Tap <b>Stop recording</b>, then <b>Download everything</b>. <b>Don't clear codes</b> before you export.</li>
+  </ol></details>
  <div class="card batt" id="batt"><div><b>Battery check</b> <span class="sub" id="battTxt">Measures the battery at rest, the voltage dip while cranking, and charging. Do it before you start the engine.</span></div><button id="battBtn">Start battery check</button></div>
  <div class="card batt" id="alt"><div><b>Alternator test</b> <span class="sub" id="altTxt">Engine running, in Park. Checks charging at idle, at 2,000 RPM, and at idle with the headlights and blower on, like RS2's alternator test.</span></div><button id="altBtn">Start alternator test</button></div>
  <div class="card batt" id="svc"><div><b>Service checks (RS2's)</b> <span class="sub" id="svcTxt">Asks the dongle the same questions RS2's Service Checks screen does: brake life, oil life, oil level, battery, transmission temp, tire pressure. RS2 got N/A for most on this truck.</span></div><button id="svcBtn">Run service checks</button></div>
  <div class="card batt" id="sweep"><div><b>Sensor sweep</b> <span class="sub" id="sweepTxt">Asks the engine computer for its own list of sensors (the standard way), then reads every one of them. Takes about a minute. Every answer and every failure goes in the test log.</span></div><button id="sweepBtn">Start sweep</button></div>
- <div class="card batt" id="m06"><div><b>Misfire counts and monitor tests (Mode 06)</b> <span class="sub" id="m06Txt">The engine computer's own test results, including misfire counts per cylinder. Uses the same request the Innova app uses (found in its code). Read-only. Engine running or after a drive; can take up to 2 minutes.</span></div><button id="m06Btn">Read Mode 06</button></div>
+ <div class="card batt" id="idle"><div><b>Idle profile (stutter hunt)</b> <span class="sub" id="idleTxt">Engine warm, in Park, foot off the gas. Reads RPM straight from the dongle about 10 times a second for 3 minutes, plus battery voltage, to catch short dips the gauges miss.</span></div><button id="idleBtn">Start idle profile</button></div>
+ <div class="card batt" id="m06"><div><b>Misfire counts and monitor tests (Mode 06)</b> <span class="sub" id="m06Txt">The engine computer's own test results, including misfire counts per cylinder. Uses the same request the Innova app uses (found in its code). Read-only. Engine running or after a drive; can take up to 2 minutes. Note: RS2 only uses this on dongle firmware 01.06.03 or newer, and yours reports 01.05.22, so "not supported" is a likely answer. That is harmless.</span></div><button id="m06Btn">Read Mode 06</button></div>
  <div class="card batt" id="tt"><div><b>Experimental: transmission temp (Chrysler 21 18)</b> <span class="sub" id="ttTxt">Asks for trans temp with a documented, read-only Chrysler request, through the same command the gauges use. It will probably come back as normal live data or a refusal. Engine running.</span></div><button id="ttBtn">Try trans temp</button></div>
+ <div class="card batt" id="oem"><div><b>Experimental: list every OEM item (tire pressures, oil life, trans temp…)</b> <span class="sub" id="oemTxt">One read-only request from the Innova app's own code that asks the dongle which extra items it supports, then reads them. The Innova app never uses it on this dongle, so expect a refusal. Harmless.</span></div><button id="oemBtn">Ask for OEM items</button></div>
  <h3 style="margin-top:18px">Test log</h3>
  <pre class="clog" id="tlog"></pre>
  <h3 style="margin-top:18px">Developer: raw frames</h3>
@@ -140,7 +151,7 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=28"></script>
-<script src="app.js?v=28"></script>
-<script src="health.js?v=28"></script>
+<script src="obd.js?v=29"></script>
+<script src="app.js?v=29"></script>
+<script src="health.js?v=29"></script>
 </body></html>

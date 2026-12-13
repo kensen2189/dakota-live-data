@@ -131,3 +131,5 @@ textarea{resize:vertical}
 .hpill{grid-row:span 2;align-self:start;text-align:center;font-size:12px;font-weight:700;padding:3px 0;border-radius:8px}
 .h-good{background:#1f6f4a33;color:#3fbf7f}.h-watch{background:#a8722b33;color:#e0a050}.h-bad{background:#c0303033;color:#e05555}
 .h-wait{background:#88888822;color:#999}.h-info{background:#2b5fa833;color:#6fa0e0}
+
+.guide summary{cursor:pointer;list-style:none}.guide ol{margin:10px 0 0 18px;line-height:1.5}.guide li{margin:4px 0}

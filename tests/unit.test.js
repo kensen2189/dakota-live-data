@@ -60,6 +60,21 @@ test('test box: Mode 06 read (AD 05) is allowed, Mode 08 (AD 06) is not',()=>{as
 test('Mode 06 records parse (46 prefix, misfire MIDs A2-A9)',()=>{const p=page();const b=[0x46,0xa2,0x0c,0x24,0,5,0,0,0xff,0xff,0xa3,0x0c,0x24,0,0,0,0,0xff,0xff];
  const r=p.O.parseMode06(b);assert.strictEqual(r.length,2);assert.strictEqual(r[0].mid,0xa2);assert.strictEqual(r[0].val,5);assert.strictEqual(p.O.MID_NAME(0xa3),'Misfire cylinder 2');
  const two=[0x46,...b.slice(1,10),0x46,0x21,0x80,1,0,0x40,0,0x20,0xff,0xff];assert.strictEqual(p.O.parseMode06(two).length,2);assert.strictEqual(p.O.parseMode06(two)[1].mid,0x21)});
+test('dongle C2 codes use the RS2 meanings (06 = process not ready, only 04 = not supported)',()=>{const p=page();
+ assert.match(p.O.dongleErr([0xc2,0x06]),/not ready/);assert.doesNotMatch(p.O.dongleErr([0xc2,0x06]),/not supported/);assert.match(p.O.dongleErr([0xc2,0x04]),/not supported/);assert.match(p.O.dongleErr([0xc2,0x02]),/no vehicle data/)});
+test('test box: ATPP (writes adapter memory) and odd 42 payloads are refused',()=>{
+ assert.ok(!chk('AT PP 0C SV 23').ok);assert.ok(!chk('ATMA').ok);
+ const f=(c,d)=>{const b=[0xad,c,d.length,...d];let s=0;for(const x of b)s+=x;b.push(s&255);return 'hex '+b.map(x=>x.toString(16)).join(' ')};
+ assert.ok(chk(f(0x42,[0x32,0,1,0x0c])).ok);assert.ok(!chk(f(0x42,[0x32,0,6,0x00])).ok);assert.ok(!chk(f(0x3c,[0x05])).ok);assert.ok(!chk(f(0x61,[1])).ok);assert.ok(!chk(f(0x06,[])).ok)});
+test('Mode 06: records with an unknown unit ID are rejected, signed units decode negative, raw is kept',()=>{const p=page();
+ assert.strictEqual(p.O.parseMode06([0xa2,0x0c,0x60,0,1,0,0,0,9]).length,0);
+ const r=p.O.parseMode06([0x01,0x85,0x8a,0xff,0xf6,0xff,0x00,0x00,0x64])[0];assert.strictEqual(r.val,-10);assert.ok(r.raw.startsWith('01 85 8A'));assert.ok(!r.confirmed);
+ const m=p.O.parseMode06([0xa4,0x0c,0x24,0,2,0,0,0xff,0xff])[0];assert.ok(m.confirmed);assert.strictEqual(m.unit,'counts')});
+test('OEM values: 10-byte records of LE16 id + LE double, named from RS2 list',()=>{const p=page();const inn=Object.create(p.O.INN.prototype);
+ const b=new ArrayBuffer(8);new DataView(b).setFloat64(0,32.5,true);const d=[1067&255,1067>>8,...new Uint8Array(b)];
+ const v=inn.oemVals(d)[0];assert.strictEqual(v.id,1067);assert.strictEqual(v.value,32.5);assert.strictEqual(v.name,'Transmission fluid temp')});
+test('C2 06 is retried twice, then reported as not ready',async()=>{const p=page();const inn=Object.create(p.O.INN.prototype);let n=0;
+ inn.cmd=async()=>{n++;return {type:0xdd,d:[0xc2,0x06]}};const r=await inn.svc(0x2b);assert.strictEqual(n,3);assert.match(r.text,/not ready/)});
 // --- Innova frame reassembly from captured replies ---
 test('frames split across notifications are reassembled, bad checksum resyncs',()=>{const p=page();
  const got=[];const inn=new p.O.INN({writeBytes:async()=>{}},()=>{});inn.frame=f=>got.push(f.slice());
