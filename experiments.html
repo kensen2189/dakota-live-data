@@ -29,6 +29,7 @@ h3{margin:0 0 4px;font-size:21px}
   <p class="note" style="margin:0">This page is separate from DakotaScan but uses its proven Bluetooth and Innova code. It can only send a fixed list of reviewed read requests; anything else is refused before it reaches Bluetooth. Nothing here clears codes, moves actuators, changes settings, or touches firmware. Close any other DakotaScan or RepairSolutions2 screen first, because the dongle takes one connection at a time. A timeout, "not ready" or "no vehicle data" answer is logged as <b>inconclusive</b>, never as "not supported". The run stops by itself after 3 timeouts in a row, a damaged reply, or a Bluetooth drop.</p>
  </div>
  <div class="card"><h3>1. Connect</h3><div class="row"><button class="pri" id="connBtn">Connect to Dongle425</button><button id="discBtn" disabled>Disconnect</button></div><p class="note" id="fw" style="margin:8px 0 0"></p></div>
+ <div class="card warn" id="banner" hidden style="position:sticky;top:0;z-index:4"><b></b> <span></span> <button class="pri" id="reconBtn" hidden>Reconnect</button></div>
  <div class="card" id="prog" hidden><b id="progTxt"></b><div class="barw"><div id="bar"></div></div><div class="note" id="wait" style="margin:0 0 8px"></div><button id="stopBtn">Stop after this request</button></div>
  <div class="card" id="phTA" style="border:2px solid var(--red)"><h3>Trans temp watch (experimental, next cold start)</h3>
   <p class="note">Repeats the only sequence that ever returned a trans temp value. Before you start: the truck has sat overnight, the engine is cold. Unplug the dongle for 10 seconds, plug it back in, turn the key ON (engine OFF), then connect.</p>
@@ -46,5 +47,5 @@ h3{margin:0 0 4px;font-size:21px}
 </div>
 <script src="obd.js?v=30"></script>
 <script src="exp_packets.js?v=2"></script>
-<script src="exp.js?v=3"></script>
+<script src="exp.js?v=5"></script>
 </body></html>

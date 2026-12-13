@@ -4,7 +4,7 @@
 // Every packet this page can send is on the fixed list below; anything else is refused before it reaches Bluetooth.
 (()=>{
 const O=window.OBD,$=id=>document.getElementById(id);
-const VER='exp-1.2 (built on DakotaScan v30; trans temp watch)';
+const VER='exp-1.3 (built on DakotaScan v30; trans temp watch, status banner, engine state at discovery)';
 const h2=b=>b.toString(16).padStart(2,'0').toUpperCase();
 const H=a=>Array.from(a||[],h2).join(' ');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -141,8 +141,13 @@ async function linkCheck(t){
  S.unstable=S.unstable||'Two link checks in a row got no answer (battery voltage request)';return null}
 async function readRpm(){
  if(S.stop||S.unstable||!S.inn)return {rpm:null,src:'not read'};
- try{const r=await S.inn.cmd(0x3c,[0x01],2500);if(r.type===0xda&&r.d.length>=2)return {rpm:r.d[0]|r.d[1]<<8,src:'dongle 3C 01'}}catch(e){}
- return {rpm:null,src:'not read'}}
+ for(let a=0;a<2;a++){try{const r=await S.inn.cmd(0x3c,[0x01],2500);if(r.type===0xda&&r.d.length>=2)return {rpm:r.d[0]|r.d[1]<<8,src:'dongle 3C 01'}}catch(e){if(/Blocked/.test(e.message))return {rpm:null,src:'not read'}}await sleep(500)}
+ // Fallback: the proven live stream (same packets as the baseline), RPM from PID 0C.
+ let rpm=null;try{const a=await S.inn.cmd(0x43,[],4000);const l=await S.inn.cmd(0x42,[0x64,0x00,0x01,...STREAM.map(x=>parseInt(x,16))],4000);
+  if(a.d[0]===0xc1&&l.d[0]===0xc1){S.inn.onStream=d=>{if(d.length>=4&&d[1]===0x0c)rpm=((d[2]<<8)|d[3])/4};S.streaming=true;await S.inn.cmd(0x46,[0x01],4000,0x47);
+   const end=now()+5000;while(rpm===null&&now()<end)await sleep(100)}}catch(e){}
+ finally{S.cleanup=true;try{if(S.streaming){await S.inn.cmd(0x46,[0x00],4000,0x47);await S.inn.cmd(0x43,[],4000)}}catch(e){}S.cleanup=false;S.streaming=false;if(S.inn)S.inn.onStream=null}
+ return rpm===null?{rpm:null,src:'not read (3C 01 and stream PID 0C both failed)'}:{rpm:Math.round(rpm),src:'stream PID 0C (3C 01 did not answer)'}}
 // Engine-state check used by phases AND single test buttons. Unknown RPM never passes.
 async function engineCheck(need,where){
  if(!need)return {ok:true};
@@ -214,6 +219,10 @@ const TESTS={
  BQ:{name:'Quick 10 s live-data check (coolant, RPM, voltage)',pre:['I1'],max:40,note:'Used by the trans temp watch, so each reading has coolant and RPM next to it.',run:t=>baseline(t,window.__expQuickSecs||10)},
  B1:{name:'Baseline after: proven live stream 60 s + plug voltage',pre:[],max:90,note:'If this fails while the first baseline worked, the experiments left the dongle in a bad state.',run:baseline},
  I1:{name:'Hello in RS2 order (E1, 47, 48, 40, 41)',pre:[],max:35,async run(t){
+  const rp=await readRpm();const vb=await step(t,'3C 02 plug voltage before discovery',0x3c,[0x02],2500,{valid:V.two});
+  const vv=isValid(vb)?(vb.reply.d[0]|vb.reply.d[1]<<8)/1000:null;
+  t.decoded.engine_before_discovery={rpm:rp.rpm,rpm_source:rp.src,plug_volts:vv,state:rp.rpm===null?'unknown':rp.rpm<=300?'engine off':'engine running'};
+  S.i1Rpm=rp.rpm;S.i1Volts=vv;
   const v=await step(t,'E1 versions',0xe1,[],5000,{valid:V.e1});
   if(isValid(v)){const d=v.reply.d,f=i=>ascii(d.slice(i*16,i*16+16));S.fw={bootloader:f(0),firmware:f(1),database:f(2)};t.decoded.versions=S.fw}
   const a=await step(t,'47 hello start',0x47,[],4000);
@@ -224,7 +233,7 @@ const TESTS={
   if(isValid(p))t.decoded.pids=p.reply.d.map(h2).join(' ');
   const need={E1:isValid(v),'47':isOk(a),'48':isOk(b),'41':isValid(p)};t.decoded.checks=need;
   const bad=Object.keys(need).filter(k=>!need[k]);
-  if(!bad.length){S.init.I1=Date.now();S.i1Rpm=S.phaseCheck?S.phaseCheck.rpm:null;res(t,'valid','E1, 47, 48 and 41 all answered correctly'+(t.decoded.vin?'; VIN read':'; no VIN'))}
+  if(!bad.length){S.init.I1=Date.now();res(t,'valid','E1, 47, 48 and 41 all answered correctly'+(t.decoded.vin?'; VIN read':'; no VIN'))}
   else res(t,'inconclusive','Init NOT complete: '+bad.map(k=>k+' ('+({E1:v,'47':a,'48':b,'41':p}[k].result.why)+')').join(', '))}},
  I2:{name:'Stop stream, reset single read (46 00, 43)',pre:[],max:8,async run(t){
   const a=await step(t,'46 00 stop stream',0x46,[0x00],4000,{want:0x47});const b=await step(t,'43 reset',0x43,[],4000);
@@ -333,7 +342,7 @@ async function runPhase(p){
    if(ph.after&&ph.after[list[i]]){if(r&&r.cls==='valid'){list.splice(i+1,0,...ph.after[list[i]]);S.phaseRun.n=list.length;log('T1 returned valid records, so T2 and T3 are added')}else log('T1 did not return valid records, so T2 and T3 are skipped')}
    await sleep(1500);
   }
-  if(!S.stop&&!S.unstable){S.phaseLeft=[];if(p==='TA'&&S.init.I1&&S.phaseCheck&&S.phaseCheck.rpm!==null&&S.phaseCheck.rpm<=300){S.ttReady=Date.now();S.engineOnAt=0;log('Step 1 done. Now start the engine, leave it in Park, and tap "Watch trans temp".')}}
+  if(!S.stop&&!S.unstable){S.phaseLeft=[];if(p==='TA'&&S.init.I1&&S.i1Rpm!==null&&S.i1Rpm!==undefined&&S.i1Rpm<=300){S.ttReady=Date.now();S.engineOnAt=0;log('Step 1 done. Now start the engine, leave it in Park, and tap "Watch trans temp".')}}
  }finally{
   if(S.stop||S.unstable){markNotRun(S.phaseLeft||[],ph.name);setTimeout(()=>{$('dlCard').scrollIntoView({behavior:'smooth'});$('dlCard').classList.add('warn')},300)}
   S.running=false;const why=S.unstable?'Stopped: link unstable ('+S.unstable+'). Unplug the dongle 10 s, reconnect, then rerun the phase.':S.stop?'Stopped'+(S.stopWhy?': '+S.stopWhy:'')+'.':'Finished.';
@@ -348,7 +357,7 @@ async function ttRound(label,mode){
  const row={n:label,time:new Date().toLocaleTimeString(),cls:r?r.cls:'not run',raw:r&&r.decoded?r.decoded.raw??null:null,f:r&&r.decoded&&r.decoded.candidates?r.decoded.candidates.raw_div64_F:null,
   coolant_F:g(q)?g(q).coolant_F.last:null,rpm:g(q)?g(q).rpm.last:null,volts:q&&q.decoded?q.decoded.plug_volts_end??q.decoded.plug_volts_start:null,
   connection_age_s:S.connectedAt?Math.round((Date.now()-S.connectedAt)/1000):null,engine_running_s:S.engineOnAt?Math.round((Date.now()-S.engineOnAt)/1000):null,
-  discovery:S.init.I1?('I1 at '+new Date(S.init.I1).toLocaleTimeString()+' with RPM '+(S.i1Rpm??'unknown')+(S.i1Rpm!==null&&S.i1Rpm!==undefined?(S.i1Rpm<=300?' (engine off)':' (engine running)'):'')):'none',
+  discovery:S.init.I1?('I1 at '+new Date(S.init.I1).toLocaleTimeString()+' with RPM '+(S.i1Rpm??'unknown')+', '+(S.i1Volts??'?')+' V'+(S.i1Rpm!==null&&S.i1Rpm!==undefined?(S.i1Rpm<=300?' (engine off)':' (engine running)'):'')):'none',
   init_flags:Object.keys(S.init).filter(k=>S.init[k]),ref:r&&r.decoded?r.decoded.reference||null:null,
   ms_61:st61&&st61.attempts[0]?st61.attempts[0].elapsed_ms:null,ms_62:st62&&st62.attempts[0]?st62.attempts[0].elapsed_ms:null,reply_62:st62?(st62.reply_kind||'')+' '+(st62.reply_hex||st62.result.why):'',why:r?r.why:''};
  S.tt.push(row);try{localStorage.setItem('dakExpTT',JSON.stringify(S.tt))}catch(e){}draw();return row}
@@ -426,10 +435,15 @@ function draw(){
  const tt=$('ttTable');if(tt)tt.innerHTML=S.tt.length?'<table style="width:100%;font-size:14px;border-collapse:collapse"><tr><th align=left>#</th><th align=left>Time</th><th align=left>Raw</th><th align=left>°F if ÷64</th><th align=left>Coolant °F</th><th align=left>RPM</th><th align=left>61 ms</th><th align=left>Result</th></tr>'+S.tt.map(r=>'<tr><td>'+esc(r.n)+'</td><td>'+r.time+'</td><td>'+(r.raw??'—')+'</td><td>'+(r.f??'—')+'</td><td>'+(r.coolant_F??'—')+'</td><td>'+(r.rpm??'—')+'</td><td>'+(r.ms_61??'—')+'</td><td>'+esc(r.cls)+'</td></tr>').join('')+'</table>':'<p class="note">No readings yet.</p>';
  const wb=$('ttWatch');if(wb)wb.disabled=!S.inn||S.running||!S.ttReady;const wn=$('ttNow');if(wn)wn.disabled=!S.inn||S.running;
  $('other').innerHTML=['H','B0','B1','I4','T2','T3'].map(testRow).join('');
+ const bn=$('banner');if(bn){let m='',act='';
+  if(!S.tr){m='Not connected.';act='Tap Connect.'}
+  else if(S.unstable){m='Stopped: '+S.unstable+'.';act='Nothing more will be sent on this connection. Tap Reconnect.'}
+  else if(S.stopWhy&&!S.running){m='Last run stopped: '+S.stopWhy;act=''}
+  bn.hidden=!m;bn.querySelector('b').textContent=m;bn.querySelector('span').textContent=act;$('reconBtn').hidden=!(S.tr&&S.unstable)}
  $('stopBtn').disabled=!S.running;$('connBtn').disabled=!!S.tr;$('discBtn').disabled=!S.tr;
  $('fw').textContent=S.fw?'Dongle firmware '+S.fw.firmware+', bootloader '+S.fw.bootloader:'';
  const rs=S.results.slice().reverse();
- $('results').innerHTML=rs.length?rs.map(r=>'<details><summary><span class="pill '+PILL[r.cls]+'">'+r.cls+'</span> <b>'+r.id+'</b> '+esc(r.name)+' · '+r.started+'</summary><pre class="xpre">'+esc(maskTxt(JSON.stringify({why:r.why,elapsed_s:r.elapsed_ms/1000,keepalives:r.keepalive,decoded:r.decoded,notes:r.notes,init:r.init,steps:r.steps.map(s=>({label:s.label,tx:s.tx,reply:s.reply_kind?(s.reply_kind+' '+s.reply_hex.slice(0,600)):'none',attempts:s.attempts.map(a=>({n:a.n,ms:a.elapsed_ms,result:a.why}))}))},null,1)))+'</pre></details>').join(''):'<p class="note">No results yet.</p>';
+ $('results').innerHTML=rs.length?rs.map(r=>'<details><summary><span class="pill '+PILL[r.cls]+'">'+r.cls+'</span> <b>'+r.id+'</b> '+esc(r.name)+' · '+r.started+(r.cls!=='valid'&&r.cls!=='ok'?'<div class="note" style="margin:2px 0 0 22px">'+esc(r.why)+'</div>':'')+'</summary><pre class="xpre">'+esc(maskTxt(JSON.stringify({why:r.why,elapsed_s:r.elapsed_ms/1000,keepalives:r.keepalive,decoded:r.decoded,notes:r.notes,init:r.init,steps:r.steps.map(s=>({label:s.label,tx:s.tx,reply:s.reply_kind?(s.reply_kind+' '+s.reply_hex.slice(0,600)):'none',attempts:s.attempts.map(a=>({n:a.n,ms:a.elapsed_ms,result:a.why}))}))},null,1)))+'</pre></details>').join(''):'<p class="note">No results yet.</p>';
  $('count').textContent=S.results.length+' result'+(S.results.length===1?'':'s')+' saved in this browser';
  drawProg()}
 function drawProg(id){const pr=$('prog');
@@ -443,7 +457,7 @@ setInterval(drawWait,1000);
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.one)runSingle(b.dataset.one);
  if(b.dataset.ph)runPhase(b.dataset.ph);if(b.id==='ttWatch')runWatch();if(b.id==='ttNow')runTTNow();if(b.id==='ttClr'){S.tt=[];localStorage.removeItem('dakExpTT');draw()}
- if(b.id==='connBtn')connect();if(b.id==='discBtn')disconnect();
+ if(b.id==='connBtn')connect();if(b.id==='reconBtn'){(async()=>{const t=S.tr;S.tr=null;S.inn=null;S.init={};S.refs=new Set();if(t)try{await t.close()}catch(e){}S.unstable='';S.stopWhy='';setConn('Not connected',false);draw();connect()})()}if(b.id==='discBtn')disconnect();
  if(b.id==='stopBtn'){S.stop=true;drawWait();log('Stop asked. The current request finishes or times out first.')}
  if(b.id==='dlBtn')exportAll();if(b.id==='txtBtn')exportText();
  if(b.id==='clrBtn'){if(b.dataset.sure){S.results=[];save();draw();b.textContent='Clear saved results';delete b.dataset.sure}else{b.dataset.sure=1;b.textContent='Tap again to clear'}}

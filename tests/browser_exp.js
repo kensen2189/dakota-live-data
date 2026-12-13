@@ -42,8 +42,11 @@ await p.click('[data-one="T4"]');await idle();res=await R();let last=res[res.len
 ok(last.id==='T4'&&last.cls==='valid'&&last.decoded.entries.length===2&&!(await W()).slice(w0).some(x=>/^ad 62/.test(x)),'T4 list-only: entries saved, no 62 sent');
 await p.evaluate(()=>{window.__fk={list61:[0x25,0x00,0x31]}});await p.click('[data-one="T4"]');await idle();res=await R();last=res[res.length-1];
 ok(last.cls==='malformed','T4 malformed (odd-length) list = malformed: '+last.why);
-// missing RPM: single T1 refused, nothing sent
-await p.evaluate(()=>{window.__fk={no3c01:1}});w0=(await W()).length;await p.click('[data-one="T1"]');await idle();res=await R();last=res[res.length-1];
+// 3C 01 silent: RPM comes from the proven stream instead
+await p.evaluate(()=>{window.__fk={no3c01:1}});await p.click('[data-one="T6"]');await idle();await p.click('[data-one="T5"]');await idle();
+ok(/stream PID 0C/.test(JSON.stringify((await p.evaluate(()=>window.__expExport())).phase_check)),'RPM fallback to the stream when 3C 01 is silent');
+// missing RPM everywhere: single T1 refused, nothing sent
+await p.evaluate(()=>{window.__fk={no3c01:1,no0c:1}});w0=(await W()).length;await p.click('[data-one="T1"]');await idle();res=await R();last=res[res.length-1];
 ok(last.id==='T1'&&last.cls==='not run'&&!(await W()).slice(w0).some(x=>/^ad 05/.test(x)),'unknown RPM blocks T1: '+last.why);
 // engine off: single T5 refused
 await p.evaluate(()=>{window.__fk={};window.__rpmv=0});w0=(await W()).length;await p.click('[data-one="T5"]');await idle();res=await R();last=res[res.length-1];
