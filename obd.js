@@ -344,7 +344,7 @@ class INN{
   if(r.type===0xdd)return {text:r.notReady?'Dongle not ready (vehicle link). Try again with live data stopped, after connecting has finished':dongleErr(r.d),raw};
   const ref=r.d[0]|r.d[1]<<8;if(!ref)return {text:'N/A on this truck (dongle reports it unsupported)',raw};
   const g=await this.cmdReady(0x62,[r.d[0],r.d[1]],10000);const raw2=g.d.map(hx).join(' ');
-  if(g.type===0xdd)return {text:g.notReady?'Dongle not ready (vehicle link)':dongleErr(g.d),raw:raw+' | '+raw2};
+  if(g.type===0xdd)return {text:g.notReady?'Dongle not ready (vehicle link)':g.d[0]===0xc2&&g.d[1]===0x02?'The truck did not answer the dongle\'s request (C2 02, no vehicle data)':dongleErr(g.d),raw:raw+' | '+raw2};
   const vals=this.oemVals(g.d);
   return {text:vals.length?'Answered: '+vals.map(x=>x.name+' = '+x.value).join(', '):'Answered: '+raw2,raw:raw+' | '+raw2}}
  // Experimental: ask for ALL OEM items at once (61 [01], RS2's "all ids" payload). RS2 never sends this to Dongle425, so a refusal is expected.

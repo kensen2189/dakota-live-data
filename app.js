@@ -230,11 +230,12 @@ $('altBtn').addEventListener('click',altTest);
 async function svcChecks(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
  if(!e.svc){toast('This needs the Maddox in Innova mode');return}
+ if(st.ts.spd&&Date.now()-st.ts.spd<10000&&st.vals.spd>0){toast('Stop the truck first. Service checks run only at 0 mph, like the Innova app');return}
  $('svcBtn').disabled=true;const out=[];
  try{await job(async()=>{
   for(const [name,id] of [['Brake life',0x19],['Oil life',0x1d],['Oil level',0x37],['Transmission fluid temp',0x2b],['Tire pressure',0x2f]]){
    $('svcTxt').textContent='Asking: '+name+'…';
-   const r=await e.svc(id);out.push([name,r]);tl(`${name}: ${r.text} (raw ${r.raw})`)}
+   let r;try{r=await e.svc(id)}catch(x){r={text:'No answer within 20 s'+(id===0x2f?' (TPMS; the dongle kept saying it was still working)':''),raw:''}}out.push([name,r]);tl(`${name}: ${r.text}${r.raw?' (raw '+r.raw+')':''}`)}
   try{const v=await e.battV();out.push(['Battery voltage',{text:v.toFixed(2)+' V'}]);tl('Battery voltage: '+v.toFixed(2)+' V')}catch(x){}
  })}catch(x){tl('Service checks: '+x.message)}
  $('svcBtn').disabled=false;ls.set('dakSvc',{at:Date.now(),out:out.map(([n,r])=>({name:n,text:r.text,raw:r.raw||''}))});
