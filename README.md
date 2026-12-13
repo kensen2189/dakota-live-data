@@ -28,3 +28,5 @@ These dongles don't really speak ELM327. They use Innova's own binary protocol o
 Files: `obd.js` (Bluetooth, ELM327 commands, decoding), `app.js` (screens), `style.css`.
 
 See [REGISTER.md](REGISTER.md) for every value the page reads, where it comes from, its formula, and what is not available through this dongle.
+
+See [ENHANCED-RESEARCH.md](ENHANCED-RESEARCH.md) for Dodge-specific (enhanced) data candidates such as transmission temp, their sources, and why the Maddox can't send them yet.
