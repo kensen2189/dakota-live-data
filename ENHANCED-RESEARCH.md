@@ -69,6 +69,19 @@ What's still free to try on the Maddox (all read-only, all from RS2's own comman
 
 Not possible on the Maddox: trans temp (the truck doesn't answer the dongle's own request), knock, line pressure and TCC slip. Those need an ELM327-type adapter.
 
+### Adapter check: OBDLink CX vs Vgate iCar Pro BLE (Dec 13 2026)
+
+From OBDLink's developer notes for the CX (Ken's PDF, dated Jul 16 2025):
+- BLE 5.1 only (no Classic). Its UART service is `FFF0`, with notify `FFF1` and write `FFF2`, the same UUIDs this page already scans for.
+- STN chip (ELM327-compatible command set, plus ST commands). HS-CAN on pins 6/14, which is what the Dakota's PCM uses.
+- Bonding is allowed only in the first 5 minutes after it's plugged in. The PIN for older BLE stacks is 123456.
+- MTU up to 247; on a default 23-byte MTU, a write carries at most 20 bytes. ELM commands are shorter than that.
+- Sleep current under 2 mA, so it can stay plugged in. That matters while the battery drain is still being chased.
+
+Both adapters can send the same requests. Trans temp `21 18` to 7E1 (grade A), Mode 06 misfire (standard J1979 `06 A2`-`06 A9`), and the grade C knock, line pressure and TCC slip candidates all depend on the truck, not on the adapter.
+
+The Chrysler Mode 06 PDF Ken re-sent is the same file as before. It names the Dakota (ND) for 2009 and 2010 (NGC4), with MIDs A2-A9, TID 0B (EWMA) and 0C (counts), scaling 24. 2008 isn't named, so a 2008 Dakota answer still needs a real read.
+
 Not done, on purpose: no spoofed tool IDs, no firmware changes, no pass-through switch (`AD EE`), and nothing sent to the truck from this research.
 
 So for trans temp, knock, line pressure and TCC slip there's still no documented path through the Maddox. Per-cylinder misfire counts (Mode 06) via `AD 05` are the one possible exception, untested and gated by firmware in RS2.
