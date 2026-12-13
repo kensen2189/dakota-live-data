@@ -1,0 +1,16 @@
+const {chromium}=require(require('child_process').execSync('npm root -g').toString().trim()+'/playwright');
+(async()=>{const b=await chromium.launch({executablePath:process.env.CHROME||undefined});
+const http=require('http'),fs=require('fs'),path=require('path');
+const srv=http.createServer((q,r)=>{let f=path.join(require('path').join(__dirname,'..'),q.url.split('?')[0].split('#')[0]);if(f.endsWith('/'))f+='index.html';fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);r.end();return}r.writeHead(200,{'content-type':f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html'});r.end(d)})}).listen(8770);
+const p=await b.newPage({viewport:{width:390,height:844}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.route('**/fonts.g*/**',r=>r.abort());
+await p.goto('http://localhost:8770/');
+await p.addScriptTag({content:fs.readFileSync(require('path').join(__dirname,'fake_inn.js'),'utf8')});await p.evaluate(()=>window.__fake());
+await p.evaluate(()=>location.hash='setup');await p.click('#bleBtn');await p.waitForTimeout(3000);
+await p.evaluate(()=>location.hash='tests');await p.waitForTimeout(300);
+await p.click('#svcBtn');await p.waitForTimeout(8000);
+await p.click('#altBtn');await p.waitForTimeout(11000);await p.evaluate(()=>window.__rpmv=2050);await p.waitForTimeout(16500);await p.evaluate(()=>{window.__rpmv=800;window.__crank=Date.now()-20000});await p.waitForTimeout(11500);
+await p.click('#m06Btn');await p.waitForTimeout(6000);console.log('M06',await p.textContent('#m06Txt'));await p.evaluate(()=>location.hash='dash');await p.click('#recBtn');await p.evaluate(()=>location.hash='tests');await p.click('#sweepBtn');await p.waitForTimeout(40000);console.log('SWEEP',await p.textContent('#sweepTxt'));
+await p.screenshot({path:'/tmp/t1.png',fullPage:true});
+console.log(await p.textContent('#tlog'));
+console.log('ERR',errs);await b.close();srv.close()})();

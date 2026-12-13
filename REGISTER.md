@@ -11,45 +11,45 @@ Generated from `obd.js`. Everything listed here is read-only.
 
 | Name | Module | Service / PID | Formula | Units | Kind | Source | Truck lists it | Read on the truck |
 |---|---|---|---|---|---|---|---|---|
-| Engine RPM | PCM | 01 0C | (256A+B)/4 | rpm | measured | Crank sensor | yes | yes, Dec 12 2026 logs |
-| Vehicle speed | PCM | 01 0D | A km/h, shown in mph | mph | measured | Speed sensor | yes | yes, Dec 12 2026 logs |
-| Engine load | PCM | 01 04 | 100A/255 | % | calculated | PCM load model | yes | yes, Dec 12 2026 logs |
-| Absolute load | PCM | 01 43 | 100(256A+B)/255 | % | calculated | PCM load model | yes | yes, Dec 12 2026 logs |
-| Timing advance | PCM | 01 0E | A/2-64 degrees | ° | commanded | Spark timing the PCM commands | yes | yes, Dec 12 2026 logs |
-| Run time since start | PCM | 01 1F | 256A+B seconds | s | status | Counter | yes | yes, Dec 12 2026 logs |
-| Coolant temp | PCM | 01 05 | A-40 C, shown in F | °F | measured | Coolant sensor | yes | yes, Dec 12 2026 logs |
-| Intake air temp | PCM | 01 0F | A-40 C, shown in F | °F | measured | Intake air sensor | yes | yes, Dec 12 2026 logs |
-| Outside air temp | PCM | 01 46 | A-40 C, shown in F | °F | measured | Outside temp sensor, via the bus | yes | yes, Dec 12 2026 logs |
-| Catalyst temp B1 | PCM | 01 3C | (256A+B)/10-40 C | °F | calculated | Modeled: no catalyst temp sensor. B1 and B2 read the same on the truck | yes | yes, Dec 12 2026 logs |
-| Catalyst temp B2 | PCM | 01 3D | (256A+B)/10-40 C | °F | calculated | Modeled: no catalyst temp sensor. B1 and B2 read the same on the truck | yes | yes, Dec 12 2026 logs |
-| Manifold pressure | PCM | 01 0B | A kPa | kPa | measured | MAP sensor | yes | yes, Dec 12 2026 logs |
-| Barometric pressure | PCM | 01 33 | A kPa | kPa | calculated | Chrysler learns baro from the MAP sensor at key-on and wide-open throttle | yes | yes, Dec 12 2026 logs |
-| Air flow rate | PCM | 01 10 | (256A+B)/100 g/s | g/s | measured | Not on this truck (speed-density, no MAF) | no | no |
-| Throttle position | PCM | 01 11 | 100A/255 | % | measured | Throttle sensor | yes | yes, Dec 12 2026 logs |
-| Relative throttle | PCM | 01 45 | 100A/255 | % | calculated | Throttle relative to its learned closed position | yes | yes, Dec 12 2026 logs |
-| Commanded throttle | PCM | 01 4C | 100A/255 | % | commanded | Electronic throttle target | yes | yes, Dec 12 2026 logs |
-| Gas pedal position | PCM | 01 49 | 100A/255 | % | measured | Pedal sensor 1 | yes | yes, Dec 12 2026 logs |
-| Gas pedal position 2 | PCM | 01 4A | 100A/255 | % | measured | Pedal sensor 2 | yes | yes, Dec 12 2026 logs |
-| Throttle position B | PCM | 01 47 | 100A/255 | % | measured | Throttle sensor 2 | yes | yes, Dec 12 2026 logs |
-| Commanded EGR | PCM | 01 2C | 100A/255 | % | commanded | EGR command (this engine has no EGR valve, reads about 0) | yes | yes, Dec 12 2026 logs |
-| EGR error | PCM | 01 2D | (A-128)*100/128 | % | calculated | EGR error | yes | yes, Dec 12 2026 logs |
-| Short fuel trim B1 | PCM | 01 06 | (A-128)*100/128 | % | calculated | PCM fuel correction | yes | yes, Dec 12 2026 logs |
-| Short fuel trim B2 | PCM | 01 08 | (A-128)*100/128 | % | calculated | PCM fuel correction | yes | yes, Dec 12 2026 logs |
-| Long fuel trim B1 | PCM | 01 07 | (A-128)*100/128 | % | calculated | PCM learned fuel correction | yes | yes, Dec 12 2026 logs |
-| Long fuel trim B2 | PCM | 01 09 | (A-128)*100/128 | % | calculated | PCM learned fuel correction | yes | yes, Dec 12 2026 logs |
-| Fuel system | PCM | 01 03 | bit field A | – | status | Open or closed loop | yes | yes, Dec 12 2026 logs |
-| Commanded air/fuel | PCM | 01 44 | (256A+B)/32768 | λ | commanded | Air/fuel ratio target | yes | yes, Dec 12 2026 logs |
-| Fuel level | PCM | 01 2F | 100A/255 | % | measured | Fuel level sender | yes | yes, Dec 12 2026 logs |
-| O2 bank 1 upstream | PCM | 01 14 | A/200 V | V | measured | Upstream O2 sensor | yes | yes, Dec 12 2026 logs |
-| O2 bank 2 upstream | PCM | 01 18 | A/200 V | V | measured | Upstream O2 sensor | yes | yes, Dec 12 2026 logs |
-| O2 bank 1 downstream | PCM | 01 15 | A/200 V | V | measured | Downstream O2 sensor | yes | yes, Dec 12 2026 logs |
-| O2 bank 2 downstream | PCM | 01 19 | A/200 V | V | measured | Downstream O2 sensor | yes | yes, Dec 12 2026 logs |
-| EVAP purge | PCM | 01 2E | 100A/255 | % | commanded | Purge valve duty | yes | yes, Dec 12 2026 logs |
-| EVAP pressure | PCM | 01 32 | signed(256A+B)/4 Pa | Pa | measured | Not on this truck | no | no |
-| Miles with check engine light on | PCM | 01 21 | 256A+B km, shown in mi | mi | status | Counter | yes | yes, Dec 12 2026 logs |
-| Miles since codes cleared | PCM | 01 31 | 256A+B km, shown in mi | mi | status | Counter | yes | yes, Dec 12 2026 logs |
-| Warm-ups since codes cleared | PCM | 01 30 | A | – | status | Counter | yes | yes, Dec 12 2026 logs |
-| Module voltage | PCM | 01 42 | (256A+B)/1000 V | V | measured | Voltage the PCM sees | yes | yes, Dec 12 2026 logs |
+| Engine RPM | PCM | 01 0C | (256A+B)/4 | rpm | measured (confirmed) | Crank sensor | yes | yes, Dec 12 2026 logs |
+| Vehicle speed | PCM | 01 0D | A km/h, shown in mph | mph | measured (confirmed) | Speed sensor | yes | yes, Dec 12 2026 logs |
+| Engine load | PCM | 01 04 | 100A/255 | % | calculated (confirmed) | PCM load model | yes | yes, Dec 12 2026 logs |
+| Absolute load | PCM | 01 43 | 100(256A+B)/255 | % | calculated (confirmed) | PCM load model | yes | yes, Dec 12 2026 logs |
+| Timing advance | PCM | 01 0E | A/2-64 degrees | ° | commanded (confirmed) | Spark timing the PCM commands | yes | yes, Dec 12 2026 logs |
+| Run time since start | PCM | 01 1F | 256A+B seconds | s | status (confirmed) | Counter | yes | yes, Dec 12 2026 logs |
+| Coolant temp | PCM | 01 05 | A-40 C, shown in F | °F | measured (confirmed) | Coolant sensor | yes | yes, Dec 12 2026 logs |
+| Intake air temp | PCM | 01 0F | A-40 C, shown in F | °F | measured (confirmed) | Intake air sensor | yes | yes, Dec 12 2026 logs |
+| Outside air temp | PCM | 01 46 | A-40 C, shown in F | °F | measured (confirmed) | Outside temp sensor, via the bus | yes | yes, Dec 12 2026 logs |
+| Catalyst temp B1 | PCM | 01 3C | (256A+B)/10-40 C | °F | calculated (confirmed) | Modeled: no catalyst temp sensor. B1 and B2 read the same on the truck | yes | yes, Dec 12 2026 logs |
+| Catalyst temp B2 | PCM | 01 3D | (256A+B)/10-40 C | °F | calculated (confirmed) | Modeled: no catalyst temp sensor. B1 and B2 read the same on the truck | yes | yes, Dec 12 2026 logs |
+| Manifold pressure | PCM | 01 0B | A kPa | kPa | measured (confirmed) | MAP sensor | yes | yes, Dec 12 2026 logs |
+| Barometric pressure | PCM | 01 33 | A kPa | kPa | calculated (confirmed) | Chrysler learns baro from the MAP sensor at key-on and wide-open throttle | yes | yes, Dec 12 2026 logs |
+| Air flow rate | PCM | 01 10 | (256A+B)/100 g/s | g/s | measured (unsupported) | Not on this truck (speed-density, no MAF) | no | no |
+| Throttle position | PCM | 01 11 | 100A/255 | % | measured (confirmed) | Throttle sensor | yes | yes, Dec 12 2026 logs |
+| Relative throttle | PCM | 01 45 | 100A/255 | % | calculated (confirmed) | Throttle relative to its learned closed position | yes | yes, Dec 12 2026 logs |
+| Commanded throttle | PCM | 01 4C | 100A/255 | % | commanded (confirmed) | Electronic throttle target | yes | yes, Dec 12 2026 logs |
+| Gas pedal position | PCM | 01 49 | 100A/255 | % | measured (confirmed) | Pedal sensor 1 | yes | yes, Dec 12 2026 logs |
+| Gas pedal position 2 | PCM | 01 4A | 100A/255 | % | measured (confirmed) | Pedal sensor 2 | yes | yes, Dec 12 2026 logs |
+| Throttle position B | PCM | 01 47 | 100A/255 | % | measured (confirmed) | Throttle sensor 2 | yes | yes, Dec 12 2026 logs |
+| Commanded EGR | PCM | 01 2C | 100A/255 | % | commanded (confirmed) | EGR command (this engine has no EGR valve, reads about 0) | yes | yes, Dec 12 2026 logs |
+| EGR error | PCM | 01 2D | (A-128)*100/128 | % | calculated (confirmed) | EGR error | yes | yes, Dec 12 2026 logs |
+| Short fuel trim B1 | PCM | 01 06 | (A-128)*100/128 | % | calculated (confirmed) | PCM fuel correction | yes | yes, Dec 12 2026 logs |
+| Short fuel trim B2 | PCM | 01 08 | (A-128)*100/128 | % | calculated (confirmed) | PCM fuel correction | yes | yes, Dec 12 2026 logs |
+| Long fuel trim B1 | PCM | 01 07 | (A-128)*100/128 | % | calculated (confirmed) | PCM learned fuel correction | yes | yes, Dec 12 2026 logs |
+| Long fuel trim B2 | PCM | 01 09 | (A-128)*100/128 | % | calculated (confirmed) | PCM learned fuel correction | yes | yes, Dec 12 2026 logs |
+| Fuel system | PCM | 01 03 | bit field A | – | status (confirmed) | Open or closed loop | yes | yes, Dec 12 2026 logs |
+| Commanded air/fuel | PCM | 01 44 | (256A+B)/32768 | λ | commanded (confirmed) | Air/fuel ratio target | yes | yes, Dec 12 2026 logs |
+| Fuel level | PCM | 01 2F | 100A/255 | % | measured (confirmed) | Fuel level sender | yes | yes, Dec 12 2026 logs |
+| O2 bank 1 upstream | PCM | 01 14 | A/200 V | V | measured (confirmed) | Upstream O2 sensor | yes | yes, Dec 12 2026 logs |
+| O2 bank 2 upstream | PCM | 01 18 | A/200 V | V | measured (confirmed) | Upstream O2 sensor | yes | yes, Dec 12 2026 logs |
+| O2 bank 1 downstream | PCM | 01 15 | A/200 V | V | measured (confirmed) | Downstream O2 sensor | yes | yes, Dec 12 2026 logs |
+| O2 bank 2 downstream | PCM | 01 19 | A/200 V | V | measured (confirmed) | Downstream O2 sensor | yes | yes, Dec 12 2026 logs |
+| EVAP purge | PCM | 01 2E | 100A/255 | % | commanded (confirmed) | Purge valve duty | yes | yes, Dec 12 2026 logs |
+| EVAP pressure | PCM | 01 32 | signed(256A+B)/4 Pa | Pa | measured (unsupported) | Not on this truck | no | no |
+| Miles with check engine light on | PCM | 01 21 | 256A+B km, shown in mi | mi | status (confirmed) | Counter | yes | yes, Dec 12 2026 logs |
+| Miles since codes cleared | PCM | 01 31 | 256A+B km, shown in mi | mi | status (confirmed) | Counter | yes | yes, Dec 12 2026 logs |
+| Warm-ups since codes cleared | PCM | 01 30 | A | – | status (confirmed) | Counter | yes | yes, Dec 12 2026 logs |
+| Module voltage | PCM | 01 42 | (256A+B)/1000 V | V | measured (confirmed) | Voltage the PCM sees | yes | yes, Dec 12 2026 logs |
 
 Status-only PIDs the truck lists but the page does not show as gauges: 01 (check engine light and monitors, shown on the Codes page), 13 (which O2 sensors exist; the truck answers 33 = B1S1, B1S2, B2S1, B2S2, decoded by the sensor sweep), 1C (OBD standard), 41 (monitors this drive cycle; the dongle returned an empty reply when streamed).
 

@@ -364,6 +364,7 @@ class INN{
   return {ok:true,codes};
  }
  async moduleErase(m){
+  if(m.id===4||NO_ERASE.has(m.id))throw new Error('Erasing codes in the airbag module (ORC) is blocked in this page');
   const r=await this.cmd(0x80,[0x04,0,0,0,0x65,0,0,0,0x04,0x00,0x06,m.sys&255,m.sys>>8,m.id&255,m.id>>8],25000,undefined,r=>r.d[0]!==0x00&&r.d[0]!==0x20&&r.d[0]!==0xaa);
   return r.d[4]===0xaa;
  }
@@ -446,5 +447,25 @@ const DTC_AREA=d=>{const k=d[0],n=parseInt(d.slice(1,3),10);
  if(d[1]==='1'||d[1]==='3')return 'Manufacturer-specific engine or transmission code';
  const m={0:'Fuel and air metering',1:'Fuel and air metering',2:'Fuel injectors',3:'Ignition or misfire',4:'Emissions controls',5:'Speed, idle and auxiliary inputs',6:'Engine computer and outputs',7:'Transmission',8:'Transmission',9:'Transmission'};
  return m[parseInt(d[2],10)]||'Engine';};
-window.OBD={INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
+// Modules the page never erases. ORC = airbag control module.
+const NO_ERASE=new Set([4]);
+// The Test box only sends read-only commands. Innova frames must be one of the commands seen in RS2's own reads;
+// the 0x80 module tunnel is not allowed here at all. ELM327 text may be AT setup or read-only OBD services.
+const INN_OK={0xe1:d=>!d.length,0x47:d=>!d.length,0x48:d=>!d.length,0x40:d=>!d.length,0x41:d=>!d.length,0x43:d=>!d.length,0x45:d=>!d.length,
+ 0x42:d=>d.length>=4&&(d[0]===0x32||d[0]===0x64)&&d[1]===0,0x46:d=>d.length===1&&d[0]<=1,0x3c:d=>d.length===1&&[0,1,2,5].includes(d[0]),0x61:d=>d.length===2,0x62:d=>d.length>=1};
+function checkTest(text){
+ const t=text.trim();
+ if(/^hex\s/i.test(t)){const b=t.slice(4).trim().split(/[\s,]+/).map(x=>parseInt(x,16));
+  if(b.some(x=>isNaN(x)||x<0||x>255))return {ok:false,why:'Not valid hex bytes'};
+  if(b[0]!==0xad||b.length<4||b[2]!==b.length-4)return {ok:false,why:'Expected an Innova request: AD cmd len data… sum'};
+  let s=0;for(let i=0;i<b.length-1;i++)s+=b[i];if((s&255)!==b[b.length-1])return {ok:false,why:'Checksum is wrong; it should be '+hex(s&255,1)};
+  const c=b[1],d=b.slice(3,b.length-1);
+  if(!INN_OK[c]||!INN_OK[c](d))return {ok:false,why:'Command '+hex(c,1)+' with these bytes is not on the read-only list'};
+  return {ok:true,inn:{c,d}}}
+ const u=t.replace(/\s/g,'').toUpperCase();
+ if(/^AT[A-Z0-9@]*$/.test(u))return {ok:true};
+ if(/^(01|02|09)[0-9A-F]{2,}$|^(03|07|0A)$|^2[12][0-9A-F]{2,4}$/.test(u))return {ok:true};
+ return {ok:false,why:'Only read-only requests are allowed here (AT setup, or services 01, 02, 03, 07, 09, 0A, 21, 22)'};
+}
+window.OBD={checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
 })();

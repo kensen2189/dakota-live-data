@@ -1,0 +1,16 @@
+const {chromium}=require(require('child_process').execSync('npm root -g').toString().trim()+'/playwright');
+(async()=>{const b=await chromium.launch({executablePath:process.env.CHROME||undefined});
+const http=require('http'),fs=require('fs'),path=require('path');
+const srv=http.createServer((q,r)=>{let f=path.join(require('path').join(__dirname,'..'),q.url.split('?')[0].split('#')[0]);if(f.endsWith('/'))f+='index.html';fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);r.end();return}r.writeHead(200,{'content-type':f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':f.endsWith('.svg')?'image/svg+xml':'text/html'});r.end(d)})}).listen(8767);
+const p=await b.newPage({viewport:{width:390,height:844},deviceScaleFactor:1,acceptDownloads:true});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.route('**/fonts.g*/**',r=>r.abort());
+await p.goto('http://localhost:8767/');await p.waitForTimeout(400);
+await p.click('#vP');
+await p.addScriptTag({content:fs.readFileSync(require('path').join(__dirname,'fake_inn.js'),'utf8')});await p.evaluate(()=>window.__fake());
+await p.evaluate(()=>location.hash='setup');await p.click('#bleBtn');await p.waitForTimeout(4000);
+await p.evaluate(()=>location.hash='dash');await p.waitForTimeout(500);
+await p.screenshot({path:'/tmp/p1.png'});
+await p.click('#recBtn');await p.waitForTimeout(18000);await p.reload();await p.waitForTimeout(2500);
+console.log('LOG',(await p.textContent('#clog')).split('\n').filter(x=>/Recovered|Version/.test(x)).join(' | '));
+await p.evaluate(()=>location.hash='logs');await p.waitForTimeout(800);console.log('LIST',(await p.textContent('#logList')).slice(0,200));
+console.log('ERR',errs);await b.close();srv.close()})();

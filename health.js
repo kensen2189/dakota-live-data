@@ -4,8 +4,10 @@
 (()=>{
 const {st,ls,loc,esc,job,log}=window.APP;
 const HV={};             // last timestamp used per sensor, so each reading is counted once
-const H={clSecs:0,o2:{b1:[],b1d:[],b2:[],b2d:[]},vac:[],mapIdle:[],idle:[],dips:[],ect:{first:null,firstRun:null,warmRun:null,minWarmMoving:null,max:null},mpg:{gal:0,mi:0,secs:0,inst:null},status:null,since:Date.now()};
-window.H=H;
+const fresh0=()=>({clSecs:0,o2:{b1:[],b1d:[],b2:[],b2d:[]},vac:[],mapIdle:[],idle:[],dips:[],ect:{first:null,firstRun:null,warmRun:null,minWarmMoving:null,max:null},mpg:{gal:0,mi:0,secs:0,inst:null},status:null,since:Date.now()});
+let H=fresh0();window.H=H;
+// New connection or new recording = new evidence. Nothing carries over from an earlier drive or the demo truck.
+window.healthReset=why=>{H=fresh0();window.H=H;for(const k in HV)delete HV[k];if(why)log('Truck health reset: '+why)};
 const fresh=(k,ms=6000)=>st.ts[k]&&Date.now()-st.ts[k]<ms;
 const isNew=k=>{if(!st.ts[k]||st.ts[k]===HV[k])return false;HV[k]=st.ts[k];return true};
 const v=k=>st.vals[k];
@@ -25,7 +27,7 @@ function tick(){
   if(t>=185||e.warmRun!=null){if(fresh('spd',8000)&&v('spd')>25&&e.max>=190&&(e.minWarmMoving==null||t<e.minWarmMoving))e.minWarmMoving=t}}
  if(!run)return;
  // catalyst: in closed loop and warm, compare how much the upstream and downstream O2 sensors move
- const closed=fresh('fss',30000)?/^Closed/.test(v('fss')):true;
+ const closed=fresh('fss',30000)&&/^Closed/.test(v('fss')); // unknown loop status counts as not closed
  if(warm&&closed&&v('ect')>=175){H.clSecs++;
   [['o2b1','b1'],['o2b1s2','b1d'],['o2b2','b2'],['o2b2s2','b2d']].forEach(([k,a])=>{if(isNew(k)&&typeof v(k)==='number')push(H.o2[a],v(k),120)})}
  // idle: in Park or stopped, warm, foot off the gas
@@ -44,7 +46,7 @@ function tick(){
   H.mpg.gal+=gph*dt/3600;H.mpg.mi+=v('spd')*dt/3600;H.mpg.secs+=dt;H.mpg.inst=v('spd')>3?v('spd')/gph:null;H.mpg.gph=gph}
  else H.mpg.last=now;
 }
-setInterval(tick,1000);
+setInterval(tick,1000);window.__healthTick=tick;
 
 function verdicts(){
  const out=[],o=H.o2,f1=x=>x.toFixed(1),f2=x=>x.toFixed(2);
@@ -61,14 +63,16 @@ function verdicts(){
   if(e.warmRun!=null)p.push(`warmed to 190°F in ${f1(e.warmRun/60)} min`);
   if(e.max<185){s='wait';p.push(`still warming, ${Math.round(e.max)}°F so far`)}
   else if(e.minWarmMoving==null&&e.max<=230){s='wait';p.push('needs a few minutes above 25 mph to check it stays warm')}
+  else if(e.warmRun==null&&e.first>=160&&s==='good'){p.push('warm-up not seen (engine was already warm), so only the warm part is checked')}
   else p.push(`highest ${Math.round(e.max)}°F`);
   if(e.minWarmMoving!=null){p.push(`lowest while driving ${Math.round(e.minWarmMoving)}°F`);if(e.minWarmMoving<180)s='watch'}
   if(e.max>230)s='bad';
   if(e.warmRun!=null&&e.warmRun>900&&s==='good')s='watch';
   out.push(['Thermostat',s,p.join(', ')+(s==='watch'&&e.minWarmMoving<180?'. Dropping below 180°F at speed can mean it is stuck open':s==='bad'?'. Running hot':'')])}
  // catalyst
- const cat=(u,d,n)=>{if(u.length<40||d.length<40||H.clSecs<300)return [`Catalyst bank ${n}`,'wait',`Needs at least 5 minutes warm in closed loop and 40 readings from each O2 sensor (so far ${Math.floor(H.clSecs/60)} min, ${Math.min(u.length,d.length)} readings)`];
-  const su=sd(u),sdn=sd(d),r=sdn/Math.max(su,0.01),md=mean(d);
+ const cat=(u,d,n)=>{if(u.length<40||d.length<40||H.clSecs<300)return [`Catalyst bank ${n}`,'wait',`Needs at least 5 minutes warm in closed loop and 40 readings from each O2 sensor (so far ${Math.floor(H.clSecs/60)} min of confirmed closed loop, ${Math.min(u.length,d.length)} readings)`];
+  const su=sd(u),sdn=sd(d),r=sdn/Math.max(su,0.01),md=mean(d),cross=u.slice(1).filter((x,i)=>(x-0.45)*(u[i]-0.45)<0).length;
+  if(su<0.15||cross<8)return [`Catalyst bank ${n}`,su<0.05?'watch':'wait',`The upstream O2 sensor is not switching enough to judge the converter (swing ${f2(su)} V, ${cross} crossings of 0.45 V; need 0.15 V and 8).${su<0.05?' A flat upstream sensor in closed loop is itself worth checking.':''}`];
   const s=r<0.5&&md>0.45?'good':'watch'; // a proxy can't prove a bad converter; a P0420/P0430 code would
   return [`Catalyst bank ${n}`,s,`upstream O2 swings ${f2(su)} V, downstream ${f2(sdn)} V (ratio ${f2(r)}), downstream average ${f2(md)} V. ${s==='good'?'Downstream stays steady, so the converter is storing oxygen':s==='watch'?'Downstream moves more than ideal. Worth watching over more drives':''}. This is a rough check from slow samples; the engine computer's own catalyst monitor and codes P0420/P0430 are the real test`]};
  out.push(cat(o.b1,o.b1d,1),cat(o.b2,o.b2d,2));
@@ -83,9 +87,12 @@ function verdicts(){
   out.push(['Idle quality',s,`idle about ${Math.round(m)} rpm, ${n} dip${n===1?'':'s'} of 120+ rpm${n?' (latest '+loc(H.dips[n-1].t).slice(11)+' at '+H.dips[n-1].rpm+' rpm)':''}. RPM is read every few seconds, so short stumbles can be missed, and a smooth idle does not rule out misfires (the Monitors page shows the engine computer's misfire monitor)`])}
  // fuel economy
  if(H.mpg.mi<0.5)out.push(['Fuel economy (estimate)','wait','Needs half a mile of driving with manifold pressure and speed being read']);
- else out.push(['Fuel economy (estimate)','info',`about ${f1(H.mpg.mi/H.mpg.gal)} mpg over ${f1(H.mpg.mi)} mi. Estimated from airflow, not measured. Could be off by 15%`]);
+ else out.push(['Fuel economy (estimate)','info',`about ${f1(H.mpg.mi/H.mpg.gal)} mpg over ${f1(H.mpg.mi)} mi. Experimental estimate from airflow (assumes 85% volumetric efficiency), not calibrated against real fuel use yet`]);
  // codes
- const c=st.codes;if(c&&c.items)out.push(['Trouble codes',c.items.length?'watch':'good',c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()).join(', '):'none in any module']);
+ const c=st.codes;if(c&&c.items){const sc=c.scan||[],to=sc.filter(r=>r.status==='timeout').map(r=>r.name),sk=sc.filter(r=>r.status==='skipped'||r.status==='absent').map(r=>r.name);
+  const st2=c.items.length?'watch':to.length?'wait':'good';
+  out.push(['Trouble codes',st2,(c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()).join(', '):to.length?'no codes in the modules that answered, but the scan is INCOMPLETE':'none in the '+sc.filter(r=>r.status==='clean'||r.status==='codes').length+' modules that answered')+(to.length?'. No reply from: '+to.join(', '):'')+(sk.length?'. Not on this truck or skipped: '+sk.join(', '):'')])}
+ else out.push(['Trouble codes','wait','Not scanned yet in this session']);
  if(st.mon)out.push(['Emissions monitors',st.mon.list.every(m=>m.status!=='Not ready')?'good':'watch',(st.mon.mil?'check engine light ON · ':'check engine light off · ')+(st.mon.list.filter(m=>m.status==='Not ready').map(m=>m.name).join(', ')||'all ready')]);
  if(H.status)out.push(['Other info','info',H.status]);
  return out;
