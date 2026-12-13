@@ -105,6 +105,7 @@
  <div class="card batt" id="svc"><div><b>Service checks (RS2's)</b> <span class="sub" id="svcTxt">Asks the dongle the same questions RS2's Service Checks screen does: brake life, oil life, oil level, battery, transmission temp, tire pressure. RS2 got N/A for most on this truck.</span></div><button id="svcBtn">Run service checks</button></div>
  <div class="card batt" id="sweep"><div><b>Sensor sweep</b> <span class="sub" id="sweepTxt">Asks the engine computer for its own list of sensors (the standard way), then reads every one of them. Takes about a minute. Every answer and every failure goes in the test log.</span></div><button id="sweepBtn">Start sweep</button></div>
  <div class="card batt" id="idle"><div><b>Idle profile (stutter hunt)</b> <span class="sub" id="idleTxt">Engine warm, in Park, foot off the gas. Reads RPM straight from the dongle about 10 times a second for 3 minutes, plus battery voltage, to catch short dips the gauges miss.</span></div><button id="idleBtn">Start idle profile</button></div>
+ <div class="card batt" id="qual"><div><b>Check a generic ELM327 adapter</b> <span class="sub" id="qualTxt">For the black "ELM327 v1.5" clones. Connect with the Generic ELM327 button, key ON. Takes about 30 seconds. It checks what the adapter really does: voltage, headers, asking one module, raw CAN frames, multi-frame replies, several sensors at once, and speed. Read-only: nothing is written to the adapter or the truck.</span><div class="sub" id="qualList"></div></div><button id="qualBtn">Check adapter</button></div>
  <div class="card batt" id="m06"><div><b>Misfire counts and monitor tests (Mode 06)</b> <span class="sub" id="m06Txt">The engine computer's own test results, including misfire counts per cylinder. Uses the same request the Innova app uses (found in its code). Read-only. Engine running or after a drive; can take up to 2 minutes. Note: RS2 only uses this on dongle firmware 01.06.03 or newer, and yours reports 01.05.22, so "not supported" is a likely answer. That is harmless.</span></div><button id="m06Btn">Read Mode 06</button></div>
  <div class="card batt" id="tt"><div><b>Experimental: transmission temp (Chrysler 21 18)</b> <span class="sub" id="ttTxt">Asks for trans temp with a documented, read-only Chrysler request, through the same command the gauges use. It will probably come back as normal live data or a refusal. Engine running.</span></div><button id="ttBtn">Try trans temp</button></div>
  <div class="card batt" id="oem"><div><b>Experimental: list every OEM item (tire pressures, oil life, trans temp…)</b> <span class="sub" id="oemTxt">One read-only request from the Innova app's own code that asks the dongle which extra items it supports, then reads them. The Innova app never uses it on this dongle, so expect a refusal. Harmless.</span></div><button id="oemBtn">Ask for OEM items</button></div>
@@ -131,7 +132,7 @@
    <p>1. Plug the dongle into the port under the dash and turn the key to On (engine running is fine).</p>
    <p>2. Close RepairSolutions2 completely. Only one app can use the dongle at a time.</p>
    <p>3. Tap Bluetooth, then pick the dongle from the list Chrome shows.</p>
-   <div class="row"><button class="pri" id="bleBtn">Bluetooth</button><button id="serBtn" class="g-only">Classic Bluetooth (computer)</button><button id="bruteBtn">Brute force connect</button><button id="innBtn">Innova handshake test</button><button id="demoBtn">Demo truck</button><button id="discBtn">Disconnect</button></div>
+   <div class="row"><button class="pri" id="bleBtn">Bluetooth</button><button id="serBtn" class="g-only">Classic Bluetooth (computer)</button><button id="elmBtn">Generic ELM327 (black clone)</button><button id="bruteBtn">Brute force connect</button><button id="innBtn">Innova handshake test</button><button id="demoBtn">Demo truck</button><button id="discBtn">Disconnect</button></div>
    <p class="sub" style="margin-top:12px">Use the Chrome app on Android, or Chrome on a Mac. Safari and the Claude app can't use Bluetooth.</p>
    <details style="margin-top:10px"><summary>Advanced and testing</summary>
     <label class="sub" for="uuid">Extra Bluetooth service ID to try</label><input id="uuid" placeholder="e.g. 0000fff0-0000-1000-8000-00805f9b34fb">
@@ -152,7 +153,7 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=30"></script>
-<script src="app.js?v=30"></script>
+<script src="obd.js?v=31"></script>
+<script src="app.js?v=31"></script>
 <script src="health.js?v=30"></script>
 </body></html>

@@ -192,6 +192,56 @@ class ELM{
   }
   L('Brute force tried every way and none kept the dongle talking.');return null;
  }
+ // Adapter check for generic ELM327 adapters (for example the black "v1.5" clones). Read-only: every request is either an
+ // AT setting that only lasts until the adapter loses power, or a standard read (01 00, 01 0C 0D 05, 09 04). No ATPP (that
+ // writes the adapter's memory), no Chrysler requests. Each check looks at what the adapter actually does, not just "OK".
+ async qualify(){
+  const L=this.log,out=[];const sp=x=>x.replace(/\s/g,'').toUpperCase();
+  const q=async(c,ms=3000)=>{const t0=performance.now();try{const r=await this.send(c,ms);return {r,ms:Math.round(performance.now()-t0)}}catch(e){return {r:null,ms:Math.round(performance.now()-t0),err:e.message}}};
+  const J=x=>x&&x.r?(x.r.join(' | ')||'(empty)'):'no answer';const isQ=x=>!x.r||x.r.some(l=>l.trim()==='?');
+  const add=(name,result,detail,raw)=>{out.push({name,result,detail:detail||'',raw:raw||''});L('Adapter check · '+name+': '+result.toUpperCase()+(detail?' · '+detail:''))};
+  try{
+   const i=await q('ATI');add('Identity (ATI)',i.r?'info':'fail',i.r?i.r.join(' '):'no answer',J(i));
+   const a=await q('AT@1');add('Description (AT@1)',isQ(a)?'info':'info',isQ(a)?'not supported (common on clones)':a.r.join(' '),J(a));
+   const s=await q('STI',2000);add('STN chip (STI)','info',/STN/i.test(J(s))?J(s):'none (plain ELM327 or clone)',J(s));
+   const v=await q('ATRV');const vn=v.r?parseFloat(v.r.join('').replace(/[^0-9.]/g,'')):NaN;
+   add('Plug voltage (ATRV)',vn>9&&vn<16.5?'pass':'fail',isNaN(vn)?'not a number':vn.toFixed(1)+' V',J(v));
+   const b=await q('0100',8000);const okB=!!b.r&&b.r.some(l=>sp(l).startsWith('4100'));
+   add('Standard request (01 00)',okB?'pass':'fail',okB?'answered in '+b.ms+' ms':'no 41 00 reply',J(b));
+   const p=await q('ATDPN');const pd=p.r?sp(p.r.join('')).replace(/^A/,''):'';
+   add('Protocol (ATDPN)',pd==='6'?'pass':pd?'warn':'fail',(PROTOCOLS[pd]||pd||'none')+(pd==='6'?'':' (the Dakota uses CAN 11-bit 500k, protocol 6)'),J(p));
+   // Headers on: each reply line must start with the CAN id of the module that sent it (7E8 = engine computer).
+   await q('ATH1');const h=await q('0100',5000);const hl=(h.r||[]).map(sp);const hdr=hl.some(l=>/^7E8/.test(l));
+   add('Headers on (ATH1)',hdr?'pass':'fail',hdr?'replies carry the module id: '+[...new Set(hl.filter(l=>/^7[0-9A-F]{2}/.test(l)).map(l=>l.slice(0,3)))].join(', '):'no CAN id in the reply',J(h));
+   // One module only (ATSH 7E0): every reply must now come from 7E8. Enhanced reads (trans temp) depend on this.
+   const sh=await q('ATSH7E0');const pa=await q('0100',5000);const pl=(pa.r||[]).map(sp).filter(l=>/^7[0-9A-F]{2}/.test(l));
+   const one=!isQ(sh)&&pl.length>0&&pl.every(l=>/^7E8/.test(l));
+   add('Ask one module (ATSH 7E0)',one?'pass':'fail',one?'only the engine computer answered':isQ(sh)?'ATSH refused':'expected replies from 7E8 only',J(pa));
+   await q('ATSH7DF');
+   // CAN auto-format off: we send the ISO-TP length byte ourselves and must get the raw frame back with its length byte.
+   const c0=await q('ATCAF0');let caf='fail',cafd='ATCAF0 refused',cafr=J(c0);
+   if(!isQ(c0)){const r=await q('020100',5000);const rl=(r.r||[]).map(sp);const hit=rl.find(l=>/^7E80[1-7]4100/.test(l));cafr=J(r);
+    caf=hit?'pass':'fail';cafd=hit?'raw frame with its length byte: '+hit.slice(0,13):'expected 7E8 06 41 00 …'}
+   await q('ATCAF1');add('Raw CAN frames (ATCAF0)',caf,cafd,cafr);
+   await q('ATH0');
+   // Multi-frame: the calibration id (09 04) is longer than one CAN frame, so it must be reassembled. Not personal data.
+   const m=await q('0904',6000);const ml=(m.r||[]).map(sp);const multi=ml.some(l=>/^[0-9A-F]{3}$/.test(l))&&ml.some(l=>/^1:/.test(l));
+   const mb=isoTpBytes(m.r||[]);
+   // A calibration id is 16 characters, so the full answer is at least 19 bytes and always takes more than one CAN frame.
+   const mfOk=multi&&mb[0]===0x49&&mb[1]===0x04&&mb.length>=19;
+   add('Multi-frame reply (09 04)',mfOk?'pass':'fail',mfOk?mb.length+' bytes reassembled':mb[0]===0x49?'cut short: only '+mb.length+' bytes (needs 19 or more)':'no multi-frame reply',J(m));
+   // Several PIDs in one request (CAN allows up to 6). Slow clones often drop part of the answer.
+   const mp=await q('010C0D05',5000);const mpb=isoTpBytes(mp.r||[]);const mpOk=mpb[0]===0x41&&[0x0c,0x0d,0x05].every(x=>mpb.includes(x));
+   add('Several sensors in one request (01 0C 0D 05)',mpOk?'pass':'warn',mpOk?mpb.length+' bytes':'only part of the answer, or none',J(mp));
+   // Speed: 10 single requests in a row.
+   const ts=[];let miss=0;for(let k=0;k<10;k++){const r=await q('010C',3000);if(r.r&&r.r.some(l=>sp(l).startsWith('410C')))ts.push(r.ms);else miss++}
+   const avg=ts.length?Math.round(ts.reduce((x,y)=>x+y,0)/ts.length):null;
+   add('Speed (10 × 01 0C)',miss===0&&avg<400?'pass':miss<=1?'warn':'fail',(avg!==null?'average '+avg+' ms, slowest '+Math.max(...ts)+' ms':'no answers')+(miss?', '+miss+' missed':''),ts.join(' '));
+  }finally{for(const c of ['ATH0','ATCAF1','ATSH7DF'])try{await this.send(c,2000)}catch(e){}}
+  const fails=out.filter(x=>x.result==='fail').map(x=>x.name),warns=out.filter(x=>x.result==='warn').map(x=>x.name);
+  const verdict=!fails.length?'Behaves like a real ELM327 for everything DakotaScan needs'+(warns.length?' (watch: '+warns.join(', ')+')':'')+'.'
+   :fails.some(n=>/ATSH|ATCAF|Multi/.test(n))?'Basic live data should work, but enhanced reads (trans temp) are unlikely to work: '+fails.join(', ')+'.':'Problems: '+fails.join(', ')+'.';
+  return {at:Date.now(),verdict,checks:out}}
  // Enhanced read: point the request at one module (ATSH), read, then point back at everyone (ATSH7DF).
  async enh(def){try{await this.send('ATSH'+def.hdr,2000);const lines=await this.send(def.req,4000);return {...decodeEnh(def,lines),lines}}
   finally{try{await this.send('ATSH7DF',2000)}catch(e){}}}
@@ -201,6 +251,9 @@ class ELM{
  async init(){
   const L=this.log,info={};
   const tryc=async(c,ms=2500)=>{try{return await this.send(c,ms)}catch(e){return null}};
+  // A blank line first: clears anything half-typed in the adapter (for example the Innova hello bytes the Bluetooth
+  // button tries before ELM327). Clones answer it with "?" or nothing; either is fine.
+  try{await this.t.write(this.eol)}catch(e){}await sleep(400);this.buf='';
   // Skip the full reset (ATZ): some adapters go quiet after it. ATI just asks for the version.
   let r0=await tryc('ATI',4000);if(r0!==null){L('Adapter says: '+r0.join(' '));const d=await tryc('ATD',3000);L('ATD → '+(d?d.join(' '):'no answer'))}
   if(r0===null){
@@ -229,12 +282,16 @@ class ELM{
    else L(c+' → '+r.join(' '));
   }
   try{info.adapter=(await this.send('ATI')).join(' ');L('Adapter says: '+info.adapter)}catch(e){}
+  try{const d=(await this.send('AT@1',2000)).join(' ');if(d&&d!=='?'){info.adapter_desc=d;L('Adapter description (AT@1): '+d)}else L('AT@1 not supported (common on clones)')}catch(e){L('AT@1: no answer')}
   // OBDLink adapters use an STN chip; STI names it (read-only). Others just answer "?".
   try{const s=(await this.send('STI',2000)).join(' ');if(/STN/i.test(s)){this.stn=s;info.adapter+=' · '+s;L('STN chip: '+s)}}catch(e){}
   try{info.battery=(await this.send('ATRV')).join(' ');L('Battery at the plug: '+info.battery)}catch(e){}
   L('Talking to the truck (first time can take 10 seconds)…');
   const sup=new Set();
-  const first=await this.send('0100',15000);L('0100 → '+first.join(' '));
+  let first=[];try{first=await this.send('0100',15000)}catch(e){first=[e.message]}L('0100 → '+first.join(' '));
+  // Some clones fail the automatic protocol search. The Dakota is CAN 11-bit 500k (protocol 6), so try that directly once.
+  if(!first.some(l=>l.replace(/\s/g,'').startsWith('4100'))){L('Automatic protocol search failed. Trying CAN 11-bit 500k (protocol 6) directly.');
+   if(await tryc('ATSP6')!==null){try{first=await this.send('0100',8000)}catch(e){first=[e.message]}L('0100 on protocol 6 → '+first.join(' '))}}
   if(!first.some(l=>l.replace(/\s/g,'').startsWith('4100')))throw new Error('The truck did not answer. Is the key On? Reply was: '+first.join(' '));
   let r=first;for(const base of [0,0x20,0x40]){
    if(base){try{r=await this.send('01'+hex(base,1),4000)}catch(e){break}}

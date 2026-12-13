@@ -1,5 +1,5 @@
 {
-const VER=30;
+const VER=31;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -308,6 +308,20 @@ async function m06Probe(){
  $('m06Txt').textContent=res.text;$('m06Btn').disabled=false;
 }
 $('m06Btn').addEventListener('click',m06Probe);
+async function qualProbe(){
+ const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
+ if(!e.qualify){toast('This check is for ELM327 adapters. The Maddox uses its own protocol.');return}
+ if(st.demo){toast('Connect a real adapter for this check');return}
+ $('qualBtn').disabled=true;$('qualTxt').textContent='Checking the adapter (about 30 seconds)…';$('qualList').innerHTML='';
+ let r=null;try{r=await job(()=>e.qualify(),'adapter check')}catch(x){r={at:Date.now(),verdict:'Check stopped: '+x.message,checks:[]}}
+ r.adapter=st.info.adapter||'';ls.set('dakQual',r);
+ tl('Adapter check: '+r.verdict);r.checks.forEach(c=>tl(`Adapter check ${c.name}: ${c.result.toUpperCase()}${c.detail?' · '+c.detail:''} [raw ${c.raw}]`));
+ drawQual();$('qualBtn').disabled=false}
+function drawQual(){const r=ls.get('dakQual',null);if(!r)return;const C={pass:'#2f9e6a',warn:'#c98a14',fail:'#c8423a',info:'#8e96a3'};
+ $('qualTxt').textContent=loc(r.at)+': '+r.verdict;
+ $('qualList').innerHTML=r.checks.map(c=>`<div><b style="color:${C[c.result]||''}">${c.result.toUpperCase()}</b> ${esc(c.name)}${c.detail?' · '+esc(c.detail):''}</div>`).join('')}
+$('qualBtn').addEventListener('click',qualProbe);drawQual();
+$('elmBtn').addEventListener('click',()=>connect(O.BLE,{elm:true}));
 // Idle profile: RPM straight from the dongle (command 3C 01, about 10 readings a second) plus battery voltage, for 3 minutes.
 // Catches short dips that the normal gauges (one RPM reading every couple of seconds) miss. Read-only.
 let idleRun=null;
@@ -562,7 +576,7 @@ function reqLog(e){const h=ls.get('dakReqLog',[]);const el=st.elm||{};
  h.push({at:Date.now(),adapter:el.kind==='innova'?'Maddox (Innova protocol)':el.stn?'ELM327/STN '+el.stn:el.kind||'ELM327',firmware:el.fwv||el.stn||null,
   vehicle:'2008 Dodge Dakota 4.7L'+(st.info.protocol?' · '+st.info.protocol:''),...e});ls.set('dakReqLog',h.slice(-500))}
 function reqLines(from,to){return ls.get('dakReqLog',[]).filter(r=>r.at>=from&&r.at<=to).map(r=>`${loc(r.at)} ${r.what} → ${r.addr||'dongle'} ${r.req}: ${r.ok?'OK':'FAILED'}${r.value!=null?' = '+r.value:''}${r.err?' ('+r.err+')':''} [raw ${r.raw||'none'}] formula: ${r.formula||'–'} · ${r.adapter}${r.firmware?' fw '+r.firmware:''}`)}
-function testsNow(){return {link:linkStats(),battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null),idle:ls.get('dakIdle',[]).slice(-3),trans_probe:ls.get('dakTT',null),oem:ls.get('dakOEM',null)}}
+function testsNow(){return {link:linkStats(),battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null),idle:ls.get('dakIdle',[]).slice(-3),trans_probe:ls.get('dakTT',null),oem:ls.get('dakOEM',null),adapter_check:ls.get('dakQual',null)}}
 function summary(l,full){
  const pad=(s,n)=>String(s).padEnd(n),lines=[],f2=v=>v!=null?v.toFixed(2)+' V':'–';
  const vin=l?(l.info&&l.info.vin):st.info.vin;lines.push('2008 Dodge Dakota 4.7L V8'+(vin?' · VIN '+vin:'')+' · page version '+(l&&l.ver?l.ver:VER)+(l&&l.ver&&l.ver!==VER?' (recorded), exported with '+VER:'')+(l&&l.fw?' · dongle firmware '+l.fw:''));
@@ -591,6 +605,7 @@ function summary(l,full){
   if(T.idle&&T.idle.length)lines.push('Idle profiles (RPM from the dongle, command 3C): '+T.idle.map(r=>`${loc(r.at)}${when(r.at)} ${r.text}`).join('; '));
   if(T.oem)lines.push(`OEM item discovery ${loc(T.oem.at)}${when(T.oem.at)}: ${T.oem.text}`);
   if(T.trans_probe)lines.push(`Trans temp probe ${loc(T.trans_probe.at)}${when(T.trans_probe.at)}: ${T.trans_probe.text}`);
+  if(T.adapter_check)lines.push(`Adapter check ${loc(T.adapter_check.at)}${when(T.adapter_check.at)}: ${T.adapter_check.verdict} `+T.adapter_check.checks.map(c=>`${c.name} ${c.result}${c.detail?' ('+c.detail+')':''}`).join('; '));
   if(T.mode06)lines.push(`Mode 06 ${loc(T.mode06.at)}${when(T.mode06.at)}: ${T.mode06.text||(T.mode06.answered?'answered':'no answer')}${T.mode06.raw?' [raw '+T.mode06.raw+']':''}`);
  }
  const notes=ls.get('dakNotes','');if(notes)lines.push('','My notes: '+notes);
