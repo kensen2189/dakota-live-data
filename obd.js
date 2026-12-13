@@ -341,7 +341,7 @@ class INN{
   await this.cmd(0x46,[0x01],4000,0x47);this.streaming=true;
  }
  async streamStop(){if(this.starting){try{await this.starting}catch(e){}}return this._stop()}
- async _stop(){if(!this.streaming)return;this.streaming=false;try{await this.cmd(0x46,[0x00],4000,0x47)}catch(e){}this.onStream=null;try{await this.cmd(0x43,[],4000)}catch(e){}}
+ async _stop(){if(!this.streaming)return;this.streaming=false;const mine=this.onStream;try{await this.cmd(0x46,[0x00],4000,0x47)}catch(e){}if(this.onStream===mine)this.onStream=null;try{await this.cmd(0x43,[],4000)}catch(e){}}
  // Module scan, the same requests RepairSolutions2 makes for an all-systems scan.
  async fn(sub,args,ms){const body=[0x04,0,0,0,sub===0x64?0x64:0x65,0,0,0,...args];return this.cmd(0x80,body,ms)}
  async modules(){
@@ -435,7 +435,7 @@ Object.assign(DTC_TXT,{
  P1391:'Intermittent loss of cam or crank sensor signal (Chrysler)',P1398:'Misfire learning at its limit, check crank sensor (Chrysler)',P1494:'EVAP leak detection pump switch or mechanical fault (Chrysler)',P1495:'EVAP leak detection pump solenoid circuit (Chrysler)',P1496:'5-volt sensor supply too low (Chrysler)',P1521:'Wrong engine oil viscosity detected (Chrysler)',
  P1594:'Charging system voltage too high (Chrysler)',P1682:'Charging system voltage too low (Chrysler)',P1687:'No message from the instrument cluster (Chrysler)',P1693:'Another module has a code stored (Chrysler, check all modules)',P1696:'Engine computer memory write denied (Chrysler)',P1698:'No messages from the transmission computer (Chrysler)',
  P1756:'Transmission governor pressure not reaching target (Chrysler)',P1762:'Transmission governor pressure sensor offset (Chrysler)',P1763:'Transmission governor pressure sensor voltage high (Chrysler)',P1764:'Transmission governor pressure sensor voltage low (Chrysler)',P1765:'Transmission 12-volt supply relay circuit (Chrysler)',P1899:'Park/neutral switch stuck (Chrysler)',
- B2213:'Instrument cluster (CCN) internal fault',B162C:'Left low beam control circuit high (front control module). Often shows Active only while the low beams are on',B1630:'Right low beam control circuit high (front control module). Often shows Active only while the low beams are on',C1504:'Tire pressure sensor 4 internal fault (often a dead sensor battery)',C1502:'Tire pressure sensor 2 internal fault (often a dead sensor battery)'
+ B2213:'Instrument cluster (CCN) internal fault',B162C:'Left low beam control circuit high (front control module). It has switched between Active and Stored from drive to drive, so the fault comes and goes. Check the bulb, socket and connector',B1630:'Right low beam control circuit high (front control module). It has switched between Active and Stored from drive to drive, so the fault comes and goes. Check the bulb, socket and connector',C1504:'Tire pressure sensor 4 internal fault (often a dead sensor battery)',C1502:'Tire pressure sensor 2 internal fault (often a dead sensor battery)'
 });
 const DTC_AREA=d=>{const k=d[0],n=parseInt(d.slice(1,3),10);
  if(k==='B')return 'Body (lights, cluster, doors, airbags, HVAC)';if(k==='C')return 'Chassis (ABS, tire pressure, steering)';if(k==='U')return 'Network (modules not talking to each other)';

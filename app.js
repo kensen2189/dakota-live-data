@@ -100,6 +100,7 @@ async function pollInn(){
     if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
     if(st.rec&&now-lastRec>=1000){recRow();lastRec=now}
    }
+   if(st.pause)break; // a job took over the dongle and already stopped this stream; stopping again would cut off the job's own stream
    if(groups.length>1||!same())await e.streamStop();
   }
  }
@@ -260,12 +261,16 @@ async function pidSweep(){
    const extra=want.filter(x=>!st.sup.has(x)),miss=dong.filter(x=>!want.includes(x));
    tl(`Engine computer lists ${want.length} sensors; the dongle's own list has ${dong.length}.`+(extra.length?` Only in the computer's list: ${extra.join(' ')}.`:'')+(miss.length?` Only in the dongle's list: ${miss.join(' ')}.`:' The two lists match.'))}
   for(let i=0;i<want.length&&!R.cancel;i+=8){const g=want.slice(i,i+8);
-   say(`Reading sensors ${i+1}–${i+g.length} of ${want.length}…`);
-   await job(async()=>{try{await e.streamStart(g,(pid,bb)=>{res.vals[pid]=Array.from(bb)});await O.sleep(g.length*380+1500)}
-    catch(x){res.fails.push(g.join(',')+': '+x.message);tl(`Reading ${g.join(' ')}: error, ${x.message}`)}
-    finally{try{await e.streamStop()}catch(x){}}},'sensor sweep')}
+   for(let t=0;t<2&&!R.cancel;t++){const left=g.filter(x=>!res.vals[x]);if(!left.length)break;
+    if(t)tl(`No reading yet from ${left.join(' ')}; asking once more`);
+    say(`Reading sensors ${i+1}–${i+g.length} of ${want.length}…`);
+    await job(async()=>{try{await e.streamStart(left,(pid,bb)=>{res.vals[pid]=Array.from(bb)});await O.sleep(left.length*380+1500)}
+     catch(x){res.fails.push(left.join(',')+': '+x.message);tl(`Reading ${left.join(' ')}: error, ${x.message}`)}
+     finally{try{await e.streamStop()}catch(x){}}},'sensor sweep')}}
   for(const pid of want){const v=res.vals[pid],k=O.BY_PID[pid];
    if(!v){tl(`Sensor ${pid}${k?' ('+k.label+')':''}: listed but no reading came back`);continue}
+   if(!v.length){tl(`Sensor ${pid}${k?' ('+k.label+')':''}: the dongle sent an empty reply (it may not stream this one)`);continue}
+   if(pid==='13'){tl(`Sensor 13 (oxygen sensors present): raw ${v.map(hx2).join(' ')} = ${['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'].filter((n,i)=>v[0]&(1<<i)).join(', ')}`);continue}
    let d='';try{if(k&&v.length>=k.bytes){const x=k.dec(...v);d=' = '+(typeof x==='number'?x.toFixed(k.dp??1):x)+' '+k.unit}}catch(x){}
    tl(`Sensor ${pid}${k?' ('+k.label+')':' (not on the page yet)'}: raw ${v.map(hx2).join(' ')}${d}`)}
  }catch(x){tl('Sweep: '+x.message)}
@@ -458,7 +463,7 @@ const fname=l=>'dakota-'+loc(l.start).slice(0,16).replace(' ','-').replace(':','
 function testsNow(){return {battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null)}}
 function summary(l,full){
  const pad=(s,n)=>String(s).padEnd(n),lines=[],f2=v=>v!=null?v.toFixed(2)+' V':'–';
- lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:'')+' · page version 23');
+ lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:'')+' · page version 24');
  if(l){lines.push(`Log: ${l.name} · ${loc(l.start)} to ${loc(l.end||Date.now())}${l.odo?' · odometer '+l.odo.toLocaleString()+' mi':''} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
   lines.push(pad('Sensor',36)+pad('min',10)+pad('avg',10)+pad('max',10)+'readings');
   l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);lines.push(pad(p.label,36)+(s.length?[...new Set(s)].join(', '):'no readings'));return}
@@ -577,5 +582,5 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 23. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 24. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 }

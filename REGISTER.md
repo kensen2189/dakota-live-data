@@ -51,7 +51,7 @@ Generated from `obd.js`. Everything listed here is read-only.
 | Warm-ups since codes cleared | PCM | 01 30 | A | – | status | Counter | yes | yes, Dec 12 2026 logs |
 | Module voltage | PCM | 01 42 | (256A+B)/1000 V | V | measured | Voltage the PCM sees | yes | yes, Dec 12 2026 logs |
 
-Status-only PIDs the truck lists but the page does not show as gauges: 01 (check engine light and monitors, shown on the Codes page), 13 (which O2 sensors exist), 1C (OBD standard), 41 (monitors this drive cycle).
+Status-only PIDs the truck lists but the page does not show as gauges: 01 (check engine light and monitors, shown on the Codes page), 13 (which O2 sensors exist; the truck answers 33 = B1S1, B1S2, B2S1, B2S2, decoded by the sensor sweep), 1C (OBD standard), 41 (monitors this drive cycle; the dongle returned an empty reply when streamed).
 
 ## Read by the dongle itself (Innova protocol)
 
@@ -96,7 +96,7 @@ These were on the wish list. None is invented here: each needs a documented addr
 | Transmission (545RFE) fluid temp, input/output speed, line pressure, gear, TCC slip, clutch volume indexes | Chrysler-specific data from the transmission side of the PCM. RS2 reports trans temp N/A, and its live list is only the standard PIDs. Needs a different adapter (Vgate iCar Pro or OBDLink) with AlfaOBD |
 | ABS configuration, TPMS pressures | No live-data path in RS2 for this truck, and no captured addresses |
 | Engine oil temp (PID 5C) | Not in the truck's supported list. The Tests tab sweep asks anyway |
-| Mode 06 test results and per-cylinder misfire counts | The Tests tab probe asks. In local testing the dongle's single-read command carries a mode byte, but it is not known whether the real dongle honors anything but mode 01. Result to be filled in after the Mac session |
+| Mode 06 test results and per-cylinder misfire counts | Tried on the truck Dec 12 2026: the dongle ignores the mode byte and answers with the normal mode 01 list (raw da 01 00 bf be b9 93). Not reachable through this dongle |
 | Air flow (PID 10), EVAP pressure (PID 32) | Not on this truck (speed-density engine, PID 32 not listed) |
 
 ## Limits
