@@ -31,6 +31,19 @@ Hypotheses, not proven:
 - `AD 05` on firmware 01.05.22 might still answer (the gate is in the app, not proven in the firmware), or the dongle might refuse it. Only a read on the truck tells. It's read-only and is RS2's own command.
 - Innova's server may have no newer firmware for this unit, which is why no prompt ever appeared. A newer firmware might lift the Mode 06 gate. Neither is known.
 
+### Third pass (Dec 13 2026): refusal codes and OEM item discovery
+
+Confirmed from the code:
+
+- **Refusal codes.** `C2 xx` = `00` no protocol, `02` no vehicle data, `03` invalid parameter, `04` not supported, `05` general error, `06` process not ready, `07` upgrade write fail. Only `04` means "not supported". The page's service checks labeled every `C2` as "Not supported", which was wrong.
+- **What RS2 does with `C2 06`.** It waits 1 s and asks again (up to twice for a single item). In its scan it then waits 2 s and redoes vehicle discovery. So "process not ready" is a timing/link state, not a verdict.
+- **A positive `61` answer of `00 00`** is RS2's own "truly not supported" (`rT.emptyHex "0000"`). The page's earlier `00 00` answers (Dec 12, engine off) are real "no" answers for those items. RS2's own capture got `C2 02` (no vehicle data) for trans temp `0x042B`.
+- **All-items discovery.** Both of RS2's encoders treat a `61` payload of the single byte `01` as "list every OEM item": the legacy JS builder (`getOemSupportedPidList` with an empty list sends `[01]`) and the native `VciOemLiveDataFormat.allIdsPayload()`. With a list, the payload is LE16 IDs, and the reply has one LE16 ID per asked item (`0000` = no). The native `discoverOemItems()` only runs in the SDK flow, which Dongle425 never enters, and no legacy caller in v2.7.6 sends the empty list. So the request is in RS2's code for this protocol but RS2 doesn't use it on this dongle.
+- **What discovery can find.** The IDs name items in RS2's OFM table (service and maintenance items: mileage, oil life, brake pads, trans fluid temp, TPMS pressures, sensor IDs, sensor batteries and temps). It is not a list of engine or transmission PIDs, so knock, line pressure and TCC slip won't come from it.
+- **RS2's Chrysler item list** (the request it really sends for this make): 1027 mileage, 1067 trans fluid temp, TPMS 1071-1074, 1099-1102, 1103, 1115-1118, 1120, 1166-1169.
+
+Hypotheses: the Dec 12 7 PM `C2 06` answers came from asking while the dongle was busy or before its vehicle link settled. `61 [01]` might list items, or answer `C2 03`/`C2 04` on this firmware.
+
 Not done, on purpose: no spoofed tool IDs, no firmware changes, no pass-through switch (`AD EE`), and nothing sent to the truck from this research.
 
 So for trans temp, knock, line pressure and TCC slip there's still no documented path through the Maddox. Per-cylinder misfire counts (Mode 06) via `AD 05` are the one possible exception, untested and gated by firmware in RS2.
