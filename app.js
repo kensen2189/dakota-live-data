@@ -50,7 +50,7 @@ async function connect(T,opt={}){
     setConn('Connected · Innova mode',true);ls.set('dakInfo',st.info);
     alertDone(true,'Connected in Innova mode. Live data is running.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
     st.busy=false;route();
-    setTimeout(async()=>{if(st.elm!==inn)return;await readMonitors();if(st.elm===inn)await readCodesInn(true,true)},8000);return;
+    setTimeout(async()=>{if(st.elm!==inn)return;await readMonitors();if(st.elm===inn&&window.readStatusPids)await readStatusPids();if(st.elm===inn)await readCodesInn(true,true)},8000);return;
    }catch(e){if(elm){throw e}log('Innova mode did not answer ('+e.message+'). Trying the ELM327 way.');}
   }
   elm=new O.ELM(tr,log);linked={tr,elm};st.cur_elm=elm;
@@ -140,7 +140,7 @@ async function recStart(){
 }
 async function recStop(){
  const r=st.rec;st.rec=null;clearInterval(st.saveT);try{wake&&wake.release()}catch(e){}wake=null;
- if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.tests=testsNow();r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await db.put(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
+ if(r){r.end=Date.now();r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.tests=testsNow();r.health=window.healthLines?healthLines():null;r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await db.put(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
  drawRec();
 }
 // ---------- battery check ----------
@@ -359,12 +359,12 @@ async function readCodesInn(quiet,bg){
   log(bg?'Code scan running in the background, between live readings…':'Scanning every module the dongle knows (about a minute)…');
   let list;try{list=await job(()=>e.modules(),'code scan: module list')}catch(x){log('Module list: '+x.message);list=[{sys:1,id:1}]}
   const absent=new Set(ls.get('dakAbsent',[]));
-  if(bg){const skip=list.filter(m=>absent.has(m.id));if(skip.length)log(`  Skipping ${skip.length} module(s) that never answer: ${skip.map(m=>O.modName(m.id)).join(', ')}`);list=list.filter(m=>!absent.has(m.id))}
+  {const skip=list.filter(m=>absent.has(m.id));if(skip.length){log(`  Skipping ${skip.length} module(s) that never answer: ${skip.map(m=>O.modName(m.id)).join(', ')}`);skip.forEach(m=>scan.push({name:O.modName(m.id),status:'skipped',codes:[]}))}list=list.filter(m=>!absent.has(m.id))}
   for(const m of list){
    if(st.elm!==e)break;
    n++;const name=O.modName(m.id);show(`Scanning modules ${n} of ${list.length}: ${name}…`);
    let r=null,err='';
-   await job(async()=>{for(let t=0;t<2&&!(r&&r.ok)&&!(r&&!r.ok&&bg);t++){
+   await job(async()=>{for(let t=0;t<2&&!r;t++){
     if(t){log(`  ${name}: trying once more`);try{await e.modules()}catch(x){}}
     try{r=await e.moduleCodes(m)}catch(x){err=x.message}}},'code scan: '+name);
    const row={name,status:'',codes:[]};scan.push(row);
@@ -405,7 +405,7 @@ function drawCodes(){
  $('codeWhen').textContent='Read at '+new Date(c.at).toLocaleTimeString()+(st.demo?' from the demo truck':'');
  const all=c.items?c.items.map(i=>[i.d,i.cls,i.lab,i.mod]):[...c.stored.map(d=>[d,'active','Stored']),...c.pending.map(d=>[d,'pending','Pending']),...c.perm.map(d=>[d,'stored','Permanent'])];
  $('codeList').innerHTML=all.length?all.map(([d,cls,lab,mod])=>{const t=O.DTC_TXT[d];return `<details class="code"><summary><span class="cid">${esc(d)}</span><span><b>${t?esc(t):esc(O.DTC_AREA(d))+' code'}</b><div class="sub">${esc(mod||O.DTC_AREA(d))}</div></span><span class="tag ${cls}">${lab}</span></summary><div class="cbody"><div><h4>What the status means</h4><p>${lab==='Active'?'The fault is happening right now.':mod&&lab==='Stored'?'Seen before, not happening right now.':lab==='Stored'?'Confirmed fault. Usually turns on the check engine light.':lab==='Pending'?'Seen once. It becomes Stored if it happens again on another drive.':'Can only be erased by the truck itself after it passes the self-test.'}</p></div><div><h4>Next step</h4><p>${t?'':'No built-in note for this exact code yet. '}Ask Claude for likely causes and what to check on a 4.7L.</p><button data-ask="${esc(d)}|${lab}" style="margin-top:8px">Copy question for Claude</button></div></div></details>`}).join(''):`<div class="card"><b class="ok">No codes.</b> <span class="sub">${c.items?'No module reported a code.':'Stored, pending and permanent all empty.'}</span></div>`;
- $('codeList').insertAdjacentHTML('beforeend',c.scan?`<div class="card"><b>Modules scanned</b><dl style="margin-top:8px">${c.scan.map(s=>`<dt>${esc(s.name)}</dt><dd class="${s.status==='codes'?'warn':s.status==='timeout'?'bad':''}">${s.status==='codes'?s.codes.length+' code'+(s.codes.length>1?'s':''):s.status==='clean'?'No codes':s.status==='absent'?'Not on this truck':'No reply. Scan again'}</dd>`).join('')}</dl></div>`:'');
+ $('codeList').insertAdjacentHTML('beforeend',c.scan?`<div class="card"><b>Modules scanned</b><dl style="margin-top:8px">${c.scan.map(s=>`<dt>${esc(s.name)}</dt><dd class="${s.status==='codes'?'warn':s.status==='timeout'?'bad':''}">${s.status==='codes'?s.codes.length+' code'+(s.codes.length>1?'s':''):s.status==='clean'?'No codes':s.status==='absent'?'Not on this truck':s.status==='skipped'?'Skipped (never answers)':'No reply. Scan again'}</dd>`).join('')}</dl></div>`:'');
  $('ff').innerHTML=st.ff&&Object.keys(st.ff).length?`<dl>${Object.entries(st.ff).map(([k,v])=>`<dt>${K(k).label}</dt><dd>${esc(fmt(k,v))} ${K(k).unit}</dd>`).join('')}</dl>`:(c.stored.length?'The truck sent no freeze frame.':'None, because there are no stored engine codes.');
 }
 function drawMon(){
@@ -456,14 +456,15 @@ function json(l){
   rows:l.rows.map(r=>{const o={t:loc(r[0]),s:+((r[0]-l.start)/1000).toFixed(1)};r.slice(1).forEach((v,i)=>{if(v!=null)o[l.keys[i]]=v});return o}),
   marks:marks.map(m=>({t:loc(m.t),s:+((m.t-l.start)/1000).toFixed(1),note:m.note})),
   codes:l.codes||null,monitors:l.mon||null,
-  tests:l.tests||testsNow(),report:summary(l,true),connection_log:l.clog||logLines},null,1);
+  tests:l.tests||testsNow(),health:l.health||null,report:summary(l,true),connection_log:l.clog||logLines},null,1);
 }
 function loc(t){const d=new Date(t),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`}
 const fname=l=>'dakota-'+loc(l.start).slice(0,16).replace(' ','-').replace(':','')+'-'+l.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
 function testsNow(){return {battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null)}}
 function summary(l,full){
  const pad=(s,n)=>String(s).padEnd(n),lines=[],f2=v=>v!=null?v.toFixed(2)+' V':'–';
- lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:'')+' · page version 24');
+ lines.push('2008 Dodge Dakota 4.7L V8'+(st.info.vin?' · VIN '+st.info.vin:'')+' · page version 25');
+ const hl=(l&&l.health)||(full&&window.healthLines?healthLines():null);if(full&&hl){lines.push('','TRUCK HEALTH',...hl,'')}
  if(l){lines.push(`Log: ${l.name} · ${loc(l.start)} to ${loc(l.end||Date.now())}${l.odo?' · odometer '+l.odo.toLocaleString()+' mi':''} · ${dur((l.end||Date.now())-l.start)} · ${l.keys.length} sensors · ${l.rows.length} rows`+(l.demo?' · DEMO DATA, not the real truck':''));lines.push('');
   lines.push(pad('Sensor',36)+pad('min',10)+pad('avg',10)+pad('max',10)+'readings');
   l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);lines.push(pad(p.label,36)+(s.length?[...new Set(s)].join(', '):'no readings'));return}
@@ -473,7 +474,7 @@ function summary(l,full){
  const c=(l&&l.codes)||st.codes,m=(l&&l.mon)||st.mon;
  lines.push('');
  if(c&&c.items){lines.push('All-module code scan'+(c.at?' at '+loc(c.at):'')+': '+(c.items.length?c.items.map(i=>i.d+' '+i.lab.toLowerCase()+' ('+i.mod+')').join(', '):'no codes in any module'));
-  if(full&&c.scan)lines.push('Modules: '+c.scan.map(r=>`${r.name} = ${r.status==='clean'?'no codes':r.status==='codes'?r.codes.map(x=>x.d+' 0x'+x.status.toString(16).padStart(2,'0')).join(' '):r.status==='absent'?'did not answer':'timed out'}`).join('; '))}
+  if(full&&c.scan)lines.push('Modules: '+c.scan.map(r=>`${r.name} = ${r.status==='clean'?'no codes':r.status==='codes'?r.codes.map(x=>x.d+' 0x'+x.status.toString(16).padStart(2,'0')).join(' '):r.status==='absent'?'did not answer':r.status==='skipped'?'skipped (never answers)':'timed out'}`).join('; '))}
  lines.push('Engine codes: '+(c?[c.stored.length?'stored '+c.stored.join(', '):'none stored',c.pending.length?'pending '+c.pending.join(', '):'',c.perm.length?'permanent '+c.perm.join(', '):''].filter(Boolean).join(' · '):'not read'));
  if(m)lines.push('Check engine light: '+(m.mil?'ON':'off')+' · Monitors not ready: '+(m.list.filter(x=>x.status==='Not ready').map(x=>x.name).join(', ')||'none'));
  const T=(l&&l.tests)||testsNow();
@@ -582,5 +583,6 @@ function route(){
 addEventListener('hashchange',route);
 {const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
 if(!location.hash)location.hash='setup';
-log('Version 24. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+log('Version 25. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
+window.APP={st,ls,loc,esc,job,log};
 }
