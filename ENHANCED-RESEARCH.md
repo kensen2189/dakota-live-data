@@ -7,22 +7,20 @@ Truck: 2008 Dakota, 4.7L V8, automatic (545RFE expected, not yet confirmed), CAN
 
 Everything listed is a read request: KWP2000 service `21` (read data by local ID) or UDS service `22` (read data by identifier). Nothing here writes, resets, runs an actuator or unlocks a security level.
 
-## Can the Maddox send these? (as of Dec 13 2026)
+## Can the Maddox send these? (updated Dec 13 2026, after reading the RS2 app)
 
-**Not with any command we know of.** That is an inference, not proof: the captures show only the commands RS2 uses on this truck, not every command the firmware supports. The next step is to read the RS2 Android app offline (JADX) for its full command table. Evidence so far, from the three RS2 Bluetooth captures and truck tests:
+The RepairSolutions2 Android app (v2.7.6) was decompiled offline. Nothing was sent to the dongle or the truck. What its code shows:
 
-| What we have | What it shows |
-|---|---|
-| Single read `AD 42 [32 00 mode pid]` | One byte of PID, no CAN address, no room for a 2-byte identifier. The Mode 06 probe (`42 [32 00 06 mid]`, Dec 12) came back as a Mode 01 reply, so the dongle does not pass the mode byte to the truck as sent |
-| Stream `AD 42 [64 00 01 pids…]` | Mode 01 only |
-| `0x80` tunnel, fn `64` / fn `65` sub `03` `05` `06` | High-level jobs: vehicle select, list modules, read codes, erase codes. Modules are named by the dongle's own IDs (1 = PCM, 0x153 = FCM), not CAN addresses. This is a menu of built-in jobs, not a raw pass-through |
-| Service checks `AD 61 [id 04]` / `AD 62` | Built-in jobs by number. Id `0x2B` is the dongle's own trans temp job, and on this truck it is refused (`C2 02`). RS2 shows N/A |
+- **Proven:** the app classes "Dongle425" (Ken's Maddox) as a *dongle VCI* tool. Its raw pass-through protocol (frames starting `0xAE`, used to send arbitrary CAN requests with Chrysler databases) is used only for other Innova tools. With a dongle VCI tool the app only asks the firmware for numbered items, and the firmware builds the vehicle request itself.
+- **Proven:** the full list of `AD` commands and `0x80` tunnel functions (group/sub). None of the read functions carries a raw CAN/KWP/UDS request. Switching the dongle to pass-through (`AD EE`) is gated per tool and is not something we will try.
+- **Proven:** `AD 61` / `AD 62` (what this page called "service checks") are the app's *OEM PID* commands. Item IDs are little-endian 16-bit numbers, and values come back as 8-byte doubles. For Chrysler the app asks for item 1067 (`0x042B`, trans fluid temp) and TPMS items 1071-1074 and 1104-1107. On Ken's truck `0x042B` was refused and the TPMS items were N/A or unsupported (Dec 12). So the firmware has its own trans temp job, and it doesn't support this truck.
+- **Correction:** Mode 06 is reachable. The app reads it with `AD 05` (no data) = "Get raw SID6". Our Dec 12 probe used `AD 42`, which is Mode 01 only. That's why it failed.
 
-No captured or documented command carries a raw request (CAN header + service + identifier). So none of the candidates below can be sent through the Maddox today. Whether that's a hard firmware limit is still **unproven** until the app's command table has been read.
+So for trans temp, knock, line pressure and TCC slip there's still no documented path through the Maddox. Per-cylinder misfire counts (Mode 06) are the exception, via `AD 05`.
 
-What would change this: a capture of RS2 or another Innova app doing something that is clearly a raw request. RS2 shows no enhanced live data for this truck, so there is nothing on this truck to capture. We will **not** probe unknown tunnel functions or sub-codes: sub `06` is erase, so an unknown one could also write.
+Proposed read-only test: `AD 05 00 sum`, with a long timeout (the app allows 120 s). A pass is a `DA 06` reply with raw Mode 06 bytes. Decode OBDMIDs A2-A9, TID 0C (misfire counts per cylinder) and TID 0B (weighted average).
 
-Optional closing check (read-only, documented envelope only): `AD 43`, `AD 42 [32 00 21 18]`, `AD 45`. That's the same single-read frame the page already uses, with service `21` and local ID `18` in place of `01`/PID. Expected result: a refusal or a Mode 01 reply, like the Mode 06 probe. Only a reply that echoes `61 18` would count as evidence of pass-through.
+Never send these (writes, resets, tests or firmware): `AD 06` (Mode 08), `3E`, `4A`, `72`, `8C`-`8E`, `E2`-`E7`, `EE`, `F0`-`F3`, or the tunnel's erase/set subs.
 
 ## Where they work: an ELM327-type BLE adapter
 
