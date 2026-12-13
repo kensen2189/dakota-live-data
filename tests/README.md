@@ -17,4 +17,4 @@ Nothing here talks to a real truck or dongle.
 
 ## Maddox experiments page (experiments.html, exp.js, exp_packets.js)
 - `node tests/exp_packets.test.js`: every packet on the page's allowlist matches the reviewed test table byte for byte, and forbidden commands are refused.
-- `node tests/browser_exp.js`: runs all three phases against fake_inn.js (baseline stream, Mode 06 decode, C2 02/C2 04/00 00 classes, VIN masking, the stop rule with a silent dongle, the export).
+- `node tests/browser_exp.js`: runs the three buttons against fake_inn.js (engine check by RPM or voltage, refusals with reasons, trans temp retry after a fresh hello, readings at 0/2/5/10 min, Stop, damaged reply and Reconnect, junk bytes, silent dongle, late reply, VIN masking, the export).
