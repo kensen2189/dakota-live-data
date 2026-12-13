@@ -1,5 +1,5 @@
 {
-const VER=31;
+const VER=32;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -193,9 +193,27 @@ function battWords(r){const o=[];
  return o.join(' · ')}
 function drawBatt(){const r=st.batt||ls.get('dakBatt',[]).slice(-1)[0];if(!r)return;
  $('battTxt').innerHTML=`Last check ${loc(r.at)}<div class="res"><div>At rest<br><b>${r.rest!=null?r.rest.toFixed(2):'–'} V</b></div><div>Cranking low<br><b>${r.crank!=null?r.crank.toFixed(2):'–'} V</b></div><div>Charging<br><b>${r.charge!=null?r.charge.toFixed(2):'–'} V</b></div></div><div class="sub" style="margin-top:6px">${battWords(r)}. ${r.samples>100?'Measured right at the plug, about 15 times a second.':''} Do it again on a cold morning or after the truck sits a few days.</div>`}
-$('battBtn').addEventListener('click',battCheck);
+$('battBtn').addEventListener('click',tracked('Battery check',battCheck));
 // ---------- tests (read-only) ----------
-const tl=t=>{const e=$('tlog');e.textContent+=`${new Date().toLocaleTimeString()}  ${t}\n`;e.scrollTop=e.scrollHeight;log('Test: '+t)};
+const tl=t=>{if(typeof TS!=='undefined'&&TS.active.length)TS.active[0].lines.push(String(t));const e=$('tlog');e.textContent+=`${new Date().toLocaleTimeString()}  ${t}\n`;e.scrollTop=e.scrollHeight;log('Test: '+t)};
+// Test status bar (Ken, Dec 13: "I need some type of reaction"). Every Tests-tab button runs through tracked(): the bar at the
+// top of the screen says what is running and for how long, what is waiting, and how the last one ended.
+const TS={active:[],last:null,hideAt:0};
+const TS_BAD=/\bNo:|fail|not supported|no answer|did not answer|didn't answer|error|not ready|refused|could not|couldn't|timed out|stopped|no reply/i;
+function drawTS(){const b=$('tsBar');if(!b)return;const now=Date.now();let cls='',txt='';
+ if(TS.active.length){const a=TS.active[0];cls='run';txt='⏳ Testing: '+a.name+' · '+Math.round((now-a.t0)/1000)+' s'+(TS.active.length>1?' · waiting: '+TS.active.slice(1).map(x=>x.name).join(', '):'')+(st.rec?' · live data pauses while it runs':'')}
+ else if(TS.last&&now<TS.hideAt){cls=TS.last.ok?'ok':'bad';txt=(TS.last.ok?'✓ Done: ':'✗ '+(TS.last.notRun?'Not run: ':'Problem: '))+TS.last.name+(TS.last.text?' · '+TS.last.text:'')+' ('+TS.last.secs+' s)'}
+ b.className='tsbar '+cls;b.hidden=!cls;b.querySelector('span').textContent=txt}
+setInterval(drawTS,1000);
+function tracked(name,fn){return async(...args)=>{
+ if(TS.active.some(x=>x.name===name)){toast(name+' is already running');return}
+ const run={name,t0:Date.now(),lines:[]};
+ if(!st.elm){TS.last={name,ok:false,notRun:true,text:'not connected. Go to Connect first.',secs:0};TS.hideAt=Date.now()+15000;drawTS();return fn(...args)}
+ TS.active.push(run);if(TS.active.length>1)toast(name+' will start when '+TS.active[0].name+' finishes');drawTS();
+ let err=null;try{await fn(...args)}catch(e){err=e}
+ TS.active=TS.active.filter(x=>x!==run);
+ const lastLine=run.lines[run.lines.length-1]||'';const text=err?err.message:lastLine.replace(/^Test: /,'');
+ TS.last={name,ok:!err&&!TS_BAD.test(text),text:text.length>160?text.slice(0,157)+'…':text,secs:Math.round((Date.now()-run.t0)/1000)};TS.hideAt=Date.now()+30000;drawTS()}}
 let altRun=null;
 async function altTest(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
@@ -227,7 +245,7 @@ async function altTest(){
  tl(`Alternator test: idle ${f(res.idle)}, 2000 rpm ${f(res.high)}, idle+load ${f(res.load)}. ${verdict}`);
  const h=ls.get('dakAlt',[]);h.push({at:Date.now(),...res,verdict});ls.set('dakAlt',h.slice(-20));
 }
-$('altBtn').addEventListener('click',altTest);
+$('altBtn').addEventListener('click',tracked('Alternator test',altTest));
 async function svcChecks(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
  if(!e.svc){toast('This needs the Maddox in Innova mode');return}
@@ -243,7 +261,7 @@ async function svcChecks(){
  $('svcBtn').disabled=false;ls.set('dakSvc',{at:Date.now(),out:out.map(([n,r])=>({name:n,text:r.text,raw:r.raw||''}))});
  $('svcTxt').innerHTML='<div class="res" style="grid-template-columns:1fr 1fr">'+out.map(([n,r])=>`<div>${esc(n)}<br><b>${esc(r.text)}</b></div>`).join('')+'</div>';
 }
-$('svcBtn').addEventListener('click',svcChecks);
+$('svcBtn').addEventListener('click',tracked('Service checks',svcChecks));
 const hx2=n=>n.toString(16).toUpperCase().padStart(2,'0');
 let sweepRun=null;
 // Asks the engine computer itself which sensors it has (the standard 00/20/40… lists), then reads every one of them
@@ -307,7 +325,7 @@ async function m06Probe(){
  tl('Mode 06: '+res.text);ls.set('dakM06',{at:res.at,answered:res.ok?1:0,text:res.text,raw:res.raw||null});
  $('m06Txt').textContent=res.text;$('m06Btn').disabled=false;
 }
-$('m06Btn').addEventListener('click',m06Probe);
+$('m06Btn').addEventListener('click',tracked('Mode 06',m06Probe));
 async function qualProbe(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
  if(!e.qualify){toast('This check is for ELM327 adapters. The Maddox uses its own protocol.');return}
@@ -320,7 +338,7 @@ async function qualProbe(){
 function drawQual(){const r=ls.get('dakQual',null);if(!r)return;const C={pass:'#2f9e6a',warn:'#c98a14',fail:'#c8423a',info:'#8e96a3'};
  $('qualTxt').textContent=loc(r.at)+': '+r.verdict;
  $('qualList').innerHTML=r.checks.map(c=>`<div><b style="color:${C[c.result]||''}">${c.result.toUpperCase()}</b> ${esc(c.name)}${c.detail?' · '+esc(c.detail):''}</div>`).join('')}
-$('qualBtn').addEventListener('click',qualProbe);drawQual();
+$('qualBtn').addEventListener('click',tracked('Adapter check',qualProbe));drawQual();
 $('elmBtn').addEventListener('click',()=>connect(O.BLE,{elm:true}));
 // Idle profile: RPM straight from the dongle (command 3C 01, about 10 readings a second) plus battery voltage, for 3 minutes.
 // Catches short dips that the normal gauges (one RPM reading every couple of seconds) miss. Read-only.
@@ -353,7 +371,7 @@ async function idleProfile(){
  if(st.rec)(st.rec.idle=st.rec.idle||[]).push({at:Date.now(),rpm:pts,volts});
  say(`<div class="res"><div>Median<br><b>${med} rpm</b></div><div>Lowest<br><b>${srt[0]} rpm</b></div><div>Dips<br><b>${dips.length}</b></div></div><div class="sub" style="margin-top:6px">${esc(text)}</div>`);
 }
-$('idleBtn').addEventListener('click',idleProfile);
+$('idleBtn').addEventListener('click',tracked('Idle profile',idleProfile));
 // Experimental, read-only: Chrysler KWP service 21, local ID 18 (transmission temp on 2006-era Dakota PCMs, per OBDb captures),
 // sent through the same single-read command. Counts only if the reply echoes 61 18.
 async function ttProbe(){
@@ -368,7 +386,7 @@ async function ttProbe(){
  reqLog({what:'Trans temp probe',addr:'dongle',req:'AD 42 [32 00 21 18]',ok:/^Answered/.test(txt),raw:(txt.match(/raw ([^)]*)/)||[])[1]||null,formula:'(256A+B)/64 - 40 (OBDb 2006 Dakota)',err:/^Answered/.test(txt)?null:txt});
  tl('Trans temp probe (21 18): '+txt);ls.set('dakTT',{at:Date.now(),text:txt});$('ttTxt').textContent=txt;$('ttBtn').disabled=false;
 }
-$('ttBtn').addEventListener('click',ttProbe);
+$('ttBtn').addEventListener('click',tracked('Trans temp probe',ttProbe));
 async function oemDisc(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
  if(!e.oemDiscover){toast('This needs the Maddox in Innova mode');return}
@@ -381,9 +399,9 @@ async function oemDisc(){
  tl('OEM discovery (61 01): '+txt+(res.raw?' [raw '+res.raw+']':''));ls.set('dakOEM',{at:Date.now(),text:txt,raw:res.raw||null});
  $('oemTxt').textContent=txt;$('oemBtn').disabled=false;
 }
-$('oemBtn').addEventListener('click',oemDisc);
+$('oemBtn').addEventListener('click',tracked('OEM items',oemDisc));
 
-$('sweepBtn').addEventListener('click',pidSweep);setTimeout(drawBatt,0);
+$('sweepBtn').addEventListener('click',tracked('Sensor sweep',pidSweep));setTimeout(drawBatt,0);
 // Recording profiles: fewer sensors = each one read more often. The Maddox streams about 3 readings a second in total,
 // so 6 sensors ≈ one reading each every 2 s, 37 sensors ≈ every 12 s. For faster RPM use the Idle profile test (about 10 a second).
 const PROFILES={

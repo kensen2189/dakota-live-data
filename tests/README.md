@@ -14,6 +14,7 @@ Nothing here talks to a real truck or dongle.
   - `browser_tests_g.js`: sensor sweep while recording in Garage view; this catches the stream race fixed in v24
   - `browser_inn.js`: code scan and erase
   - `browser_recover.js`: an interrupted recording is recovered
+  - `browser_status.js`: the Tests tab status bar (running, waiting, done, problem, not connected)
   - `browser_elm.js`: a generic BLE ELM327 (the black v1.5 clones) against `fake_elm.js`: the Generic ELM327 button, the normal Bluetooth button falling back from Innova to ELM327, the protocol 6 fallback, and the adapter check catching a clone that fakes ATSH/ATCAF0/multi-frame
 
 ## Maddox experiments page (experiments.html, exp.js, exp_packets.js)
