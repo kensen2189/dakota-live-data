@@ -59,6 +59,16 @@ What RS2 sent and got on Ken's truck (read-only session: pair, live data, servic
 - Emissions Monitors used `AD 01` (vehicle data buffer, 2491 bytes) and `AD 3F` (`DA 40 [03 00 07 00 0A 00 00]`: zero codes in modes 03, 07 and 0A). There was no `AD 05`, which fits the firmware gate.
 - The firmware update link lives in RS2's side menu: tap the "SCAN TOOL PAIRED" row (the arrow expands it). It shows Serial #, Tool ID, Firmware, Bootloader and "Check for Updates" (dongles only). The update check itself is an internet call, not Bluetooth.
 
+### Official firmware check, Dec 12 2026 9:40 PM
+
+Ken tapped Check for Updates in RS2. RS2 answered "Firmware up to date, V01.05.22". Over Bluetooth, RS2 only read the dongle's versions (`AD E1`) and its chip ID (`AD E5`, 16 bytes; this is the serial shown in the app, kept private). The update question itself goes to Innova's server over the internet (`checkUpgradeFirmware` with chip ID, product ID and versions), so it isn't in the Bluetooth capture. Result: no official update exists for this unit, and the Mode 05/06/08 firmware gate (01.06.03) stays closed in RS2.
+
+What's still free to try on the Maddox (all read-only, all from RS2's own command set):
+1. The page's Read Mode 06 button (`AD 05`), once, parked after a warm drive. The gate lives in the app, so the firmware might still answer, or refuse.
+2. The experimental all-items request `AD 61 [01]`. At best it lists service or TPMS items.
+
+Not possible on the Maddox: trans temp (the truck doesn't answer the dongle's own request), knock, line pressure and TCC slip. Those need an ELM327-type adapter.
+
 Not done, on purpose: no spoofed tool IDs, no firmware changes, no pass-through switch (`AD EE`), and nothing sent to the truck from this research.
 
 So for trans temp, knock, line pressure and TCC slip there's still no documented path through the Maddox. Per-cylinder misfire counts (Mode 06) via `AD 05` are the one possible exception, untested and gated by firmware in RS2.
