@@ -8,44 +8,59 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css?v=30">
 <style>
-.xw{max-width:820px;margin:auto;padding:16px;display:grid;gap:14px}
+.xw{max-width:720px;margin:auto;padding:16px;display:grid;gap:14px}
 .xrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
-.xres{font-size:14px;margin-top:4px}
 .pill{display:inline-block;border-radius:99px;padding:0 9px;font-size:13px;font-weight:700;line-height:22px;color:#fff;background:#8e96a3}
 .pill.good{background:#2f9e6a}.pill.watch{background:#c98a14}.pill.bad{background:#c8423a}
 .xpre,#xlog{font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:340px;overflow:auto;background:var(--bg);padding:8px;border-radius:8px}
-#prog{position:sticky;top:0;z-index:3;border:2px solid var(--red)}
+.status{position:sticky;top:0;z-index:4;border-left:6px solid #8e96a3}
+.status.good{border-left-color:#2f9e6a}.status.bad{border-left-color:#c8423a}
+#stB{font-size:20px;display:block;margin-bottom:4px}#stA{display:block;margin-bottom:10px}
 .barw{height:10px;background:var(--line);border-radius:5px;overflow:hidden;margin:8px 0}#bar{height:100%;background:var(--red);width:0;transition:width .3s}
-.warn{border-left:4px solid var(--red)}
+.big{display:block;width:100%;font-size:22px;padding:18px 14px;text-align:left}
+.big small{display:block;font-size:14px;font-weight:400;opacity:.85;margin-top:4px}
+.res{font-size:14px;margin:6px 2px 0;min-height:1em}
+table.tt{width:100%;font-size:14px;border-collapse:collapse}table.tt th,table.tt td{text-align:left;padding:3px 4px;border-top:1px solid var(--line)}
 details summary{cursor:pointer;padding:6px 0}
-h3{margin:0 0 4px;font-size:21px}
+h3{margin:0 0 6px;font-size:21px}
 </style>
 </head>
 <body>
 <header><div class="top"><h1>Maddox <span>experiments</span></h1><div class="conn"><i class="dot off" id="dot"></i><span id="connTxt">Not connected</span></div><a href="./" style="margin-left:auto;color:#c3c9d2">Back to DakotaScan</a></div></header>
 <div class="xw">
- <div class="card warn">
-  <h3>Read-only tests, parked only</h3>
-  <p class="note" style="margin:0">This page is separate from DakotaScan but uses its proven Bluetooth and Innova code. It can only send a fixed list of reviewed read requests; anything else is refused before it reaches Bluetooth. Nothing here clears codes, moves actuators, changes settings, or touches firmware. Close any other DakotaScan or RepairSolutions2 screen first, because the dongle takes one connection at a time. A timeout, "not ready" or "no vehicle data" answer is logged as <b>inconclusive</b>, never as "not supported". The run stops by itself after 3 timeouts in a row, a damaged reply, or a Bluetooth drop.</p>
+ <p class="note" style="margin:0">Read-only, parked only. Close RepairSolutions2 and DakotaScan first; the dongle takes one connection at a time.</p>
+ <div class="card status" id="status">
+  <b id="stB">Not connected.</b><span id="stA" class="note">Turn the key ON, then tap Connect.</span>
+  <button class="pri" id="connBtn">Connect</button>
+  <div id="prog" hidden><div class="barw"><div id="bar"></div></div><div class="note" id="progTxt"></div><div class="note" id="wait"></div></div>
+  <button id="stopBtn" hidden>Stop</button>
  </div>
- <div class="card"><h3>1. Connect</h3><div class="row"><button class="pri" id="connBtn">Connect to Dongle425</button><button id="discBtn" disabled>Disconnect</button></div><p class="note" id="fw" style="margin:8px 0 0"></p></div>
- <div class="card warn" id="banner" hidden style="position:sticky;top:0;z-index:4"><b></b> <span></span> <button class="pri" id="reconBtn" hidden>Reconnect</button></div>
- <div class="card" id="prog" hidden><b id="progTxt"></b><div class="barw"><div id="bar"></div></div><div class="note" id="wait" style="margin:0 0 8px"></div><button id="stopBtn">Stop after this request</button></div>
- <div class="card" id="phTA" style="border:2px solid var(--red)"><h3>Trans temp watch (experimental, next cold start)</h3>
-  <p class="note">Repeats the only sequence that ever returned a trans temp value. Before you start: the truck has sat overnight, the engine is cold. Unplug the dongle for 10 seconds, plug it back in, turn the key ON (engine OFF), then connect.</p>
-  <button class="pri runph" data-ph="TA">Step 1: key ON, engine OFF</button><div class="list"></div>
-  <p class="note" style="margin-top:10px">Then start the engine, leave it in Park with the parking brake on, and tap Step 2. It reads trans temp right away and again at 2, 5 and 10 minutes, with coolant, RPM and voltage next to each reading, then does one control reading after a fresh discovery. Stay parked the whole time.</p>
-  <div class="row"><button class="pri" id="ttWatch" disabled>Step 2: watch trans temp</button><button id="ttNow" disabled>Read trans temp now</button><button id="ttClr">Clear table</button></div>
-  <div id="ttTable" style="margin-top:10px"></div></div>
- <div class="card" id="phA"><h3>2. Key ON, engine OFF</h3><p class="note">About 4 minutes (up to 6 if tire pressure waits the full minute). Hardware identity, hello, 60 s proven live-data baseline, freeze frame and code counts, readiness, stored profiles, vehicle data buffer, OEM tire pressure.</p><button class="pri runph" data-ph="A">Run all key-on tests</button><div class="list"></div></div>
- <div class="card" id="phB"><h3>3. Engine running, parked (cold is fine)</h3><p class="note">About 1-3 minutes. In Park, foot off the gas. Speed check (must read 0), trans temp (cold), OEM all-items list (one try, list only).</p><button class="pri runph" data-ph="B">Run all engine-running tests</button><div class="list"></div></div>
- <div class="card" id="phC"><h3>4. Warm, after a 15-20 minute drive, parked and running</h3><p class="note">About 5 minutes, up to 15 if the dongle keeps timing out. Trans temp (warm), Mode 06 misfire (waits up to 2 minutes per try, 3 tries), Mode 05 only if Mode 06 answers, tire pressure again, the 60 s baseline again, hardware identity again.</p><button class="pri runph" data-ph="C">Run all warm tests</button><div class="list"></div></div>
- <div class="card"><h3>Other single tests</h3><div id="other"></div></div>
- <div class="card" id="dlCard"><h3>5. Download the report</h3><p class="note" id="count"></p><div class="row"><button class="pri" id="dlBtn">Download full report (JSON)</button><button id="txtBtn">Text version</button><button id="clrBtn">Clear saved results</button></div><p class="note" style="margin:8px 0 0">One file with every result, every sent packet, every reply frame with timings, the adapter identity, firmware and the full log. The VIN is masked.</p></div>
- <div class="card"><h3>Results</h3><div id="results"></div></div>
- <div class="card"><details><summary><b>Live log</b></summary><pre id="xlog"></pre></details></div>
+ <div>
+  <button class="pri big" data-ph="K" id="runK">1. Key ON, engine OFF<small>About 3 minutes. Hello, 60 s live data, codes, readiness, dongle data.</small></button>
+  <div class="res" id="resK"></div>
+ </div>
+ <div>
+  <button class="pri big" data-ph="R" id="runR">2. Engine running, parked<small>About 11 minutes. Trans temp right away, then at 2, 5 and 10 minutes, with coolant, RPM and voltage.</small></button>
+  <div class="res" id="resR"></div>
+ </div>
+ <div>
+  <button class="pri big" data-ph="W" id="runW">3. Warm, after a 15-20 minute drive<small>About 3 minutes, parked with the engine running. Trans temp, OEM list, tire pressure, 60 s live data.</small></button>
+  <div class="res" id="resW"></div>
+ </div>
+ <div class="card"><h3>Trans temp readings (experimental)</h3><div id="ttTable"></div>
+  <p class="note" style="margin:8px 0 0">°F assumes raw ÷ 64, which is not confirmed yet. If a reading gets no value, the page does a fresh hello and tries once more.</p></div>
+ <button class="pri big" id="dlBtn" style="text-align:center">Download report</button>
+ <p class="note" id="count" style="margin:-6px 0 0;text-align:center"></p>
+ <div class="card"><details><summary><b>Details</b> (single tests, results, log)</summary>
+  <p class="note" id="fw"></p>
+  <div class="row"><button id="ttNow">Read trans temp now</button><button id="txtBtn">Text copy of the report</button><button id="discBtn" disabled>Disconnect</button><button id="clrBtn">Clear saved results</button></div>
+  <h3 style="margin-top:14px">Single tests</h3><div id="other"></div>
+  <h3 style="margin-top:14px">Results</h3><div id="results"></div>
+  <h3 style="margin-top:14px">Live log</h3><pre id="xlog"></pre>
+  <p class="note">Only a fixed list of reviewed read requests can be sent; anything else is refused before Bluetooth. Nothing here clears codes, moves actuators, changes settings or touches firmware. Mode 05 and Mode 06 were refused by the dongle (C2 04) on Dec 13 and are no longer sent. The run stops by itself after 3 timeouts in a row, a damaged reply, or a Bluetooth drop. The VIN is masked in the report.</p>
+ </details></div>
 </div>
 <script src="obd.js?v=30"></script>
-<script src="exp_packets.js?v=2"></script>
-<script src="exp.js?v=5"></script>
+<script src="exp_packets.js?v=3"></script>
+<script src="exp.js?v=6"></script>
 </body></html>

@@ -4,7 +4,7 @@
 // Every packet this page can send is on the fixed list below; anything else is refused before it reaches Bluetooth.
 (()=>{
 const O=window.OBD,$=id=>document.getElementById(id);
-const VER='exp-1.3 (built on DakotaScan v30; trans temp watch, status banner, engine state at discovery)';
+const VER='exp-2.0 (built on DakotaScan v30; three buttons, trans temp retry after a fresh hello, voltage engine check)';
 const h2=b=>b.toString(16).padStart(2,'0').toUpperCase();
 const H=a=>Array.from(a||[],h2).join(' ');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -76,7 +76,7 @@ const isValid=st=>st&&st.result&&st.result.cls==='valid';
 async function connect(){
  if(S.tr||S.running)return;setConn('Connecting…',false);
  const tr=new O.BLE();
- try{await tr.open(log)}catch(e){log('Stopped: '+e.message);setConn('Not connected',false);return}
+ try{await tr.open(log)}catch(e){log('Stopped: '+e.message);setConn('Not connected',false);S.msg={b:'Could not connect ('+e.message+').',a:'Close RepairSolutions2 and any other DakotaScan tab, check the key is ON, then tap Connect and pick Dongle425.',kind:'bad'};draw();return}
  const inn=new O.INN(tr,log);
  // Incoming side: flag bytes that arrive outside a frame (malformed), then let INN reassemble as usual.
  const od=tr.onData;tr.onData=(s,b)=>{if(b&&b.length&&inn.rx.length===0&&b[0]!==0xda&&b[0]!==0xdd){S.malformed++;S.unstable=S.unstable||'Malformed data from the dongle (bytes outside a frame)';log('Malformed bytes from the dongle: '+H(b))}od(s,b)};
@@ -97,7 +97,7 @@ async function connect(){
  tr.onClose=()=>{log('Bluetooth link dropped');S.unstable='Bluetooth link dropped';S.tr=null;S.inn=null;S.init={};S.refs=new Set();setConn('Not connected',false);draw()};
  S.hw={ble_name:tr.dev&&tr.dev.name||'',service:tr.rx&&tr.rx.service?tr.rx.service.uuid:'',notify:tr.rx&&tr.rx.uuid||'',write:tr.tx&&tr.tx.uuid||'',write_mode:tr.mode||'',linked_local:locTime(Date.now()),browser:navigator.userAgent};
  S.connectedAt=Date.now();S.tr=tr;S.inn=inn;S.init={};S.refs=new Set();S.unstable='';S.stop=false;S.malformed=0;S.link={checks:0,fails:0,consec:0};S.toRow=0;
- setConn('Connected (nothing sent yet)',true);log('Linked. No requests sent yet. Pick a phase or a single test.');draw();
+ S.msg=null;setConn('Connected',true);log('Linked. No requests sent yet.');draw();
 }
 async function disconnect(){if(S.running){S.stop=true;return}const t=S.tr;S.tr=null;S.inn=null;S.init={};S.refs=new Set();if(t)try{await t.close()}catch(e){}setConn('Not connected',false);draw()}
 function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on)}
@@ -148,14 +148,24 @@ async function readRpm(){
    const end=now()+5000;while(rpm===null&&now()<end)await sleep(100)}}catch(e){}
  finally{S.cleanup=true;try{if(S.streaming){await S.inn.cmd(0x46,[0x00],4000,0x47);await S.inn.cmd(0x43,[],4000)}}catch(e){}S.cleanup=false;S.streaming=false;if(S.inn)S.inn.onStream=null}
  return rpm===null?{rpm:null,src:'not read (3C 01 and stream PID 0C both failed)'}:{rpm:Math.round(rpm),src:'stream PID 0C (3C 01 did not answer)'}}
-// Engine-state check used by phases AND single test buttons. Unknown RPM never passes.
+// Engine-state check used by the three buttons and single tests. RPM wins when it can be read; the dongle often does not answer
+// 3C 01 before its hello, so plug voltage decides then (charging 13.4 V or more = running, 13.0 V or less = off). Unknown never passes.
+async function plugVolts(){if(S.stop||S.unstable||!S.inn)return null;try{const r=await S.inn.cmd(0x3c,[0x02],2500);if(r.type===0xda&&r.d.length>=2)return (r.d[0]|r.d[1]<<8)/1000}catch(e){}return null}
 async function engineCheck(need,where){
  if(!need)return {ok:true};
- const rp=await readRpm();S.phaseCheck={rpm:rp.rpm,rpm_source:rp.src,checked:locTime(Date.now()),for:where};
- if(rp.rpm===null)return {ok:false,why:'RPM could not be read, so the engine state can\'t be confirmed. Nothing was run.'};
- if(need==='off'&&rp.rpm>300)return {ok:false,why:'The engine is running (RPM '+rp.rpm+'). This needs key ON, engine OFF.'};
- if(need==='on'&&rp.rpm<400)return {ok:false,why:'The engine does not seem to be running (RPM '+rp.rpm+'). Start it first.'};
- return {ok:true,rpm:rp.rpm}}
+ const v=await plugVolts();const rp=await readRpm();
+ let state='unknown',by='';
+ if(rp.rpm!==null&&(rp.rpm>=400||rp.rpm<=300)){state=rp.rpm>=400?'running':'off';by='RPM '+rp.rpm+' ('+rp.src+')'}
+ else if(v!==null&&v>=13.4){state='running';by=v.toFixed(2)+' V at the plug (charging); RPM not readable'}
+ else if(v!==null&&v<=13.0){state='off';by=v.toFixed(2)+' V at the plug (not charging); RPM not readable'}
+ S.phaseCheck={state,decided_by:by||'nothing readable',rpm:rp.rpm,rpm_source:rp.src,plug_volts:v,checked:locTime(Date.now()),for:where};
+ log('Engine check for '+where+': '+state+(by?' ('+by+')':''));
+ if(v===null&&rp.rpm===null&&!S.unstable){S.unstable='The dongle did not answer the voltage or RPM request';return {ok:false,why:'The dongle did not answer.',act:'Unplug the dongle for 10 seconds, plug it back in, then tap Reconnect.'}}
+ const seen='RPM '+(rp.rpm??'not readable')+', '+(v!==null?v.toFixed(2)+' V':'voltage not readable');
+ if(state==='unknown')return {ok:false,why:'Could not tell whether the engine is running ('+seen+').',act:need==='off'?'Check the key is ON with the engine OFF, then tap 1 again. If it repeats, unplug the dongle 10 s and tap Reconnect.':'Check the engine is running in Park, then tap again.'};
+ if(need==='off'&&state==='running')return {ok:false,why:'The engine is running ('+by+'). Button 1 needs key ON, engine OFF.',act:'Turn the engine off, leave the key ON, and tap 1 again. Or skip it and tap 2.'};
+ if(need==='on'&&state==='off')return {ok:false,why:'The engine is not running ('+by+').',act:'Start the engine, leave it in Park with the parking brake on, then tap again.'};
+ return {ok:true,rpm:rp.rpm,volts:v,state,by}}
 
 // ---------- the reviewed tests ----------
 const OEMV=d=>{const out=[];for(let i=0;i+10<=d.length;i+=10){const id=d[i]|d[i+1]<<8,v=new DataView(new Uint8Array(d.slice(i+2,i+10)).buffer).getFloat64(0,true);out.push({id:'0x'+id.toString(16).toUpperCase().padStart(4,'0'),value:v})}return out};
@@ -221,7 +231,7 @@ const TESTS={
  I1:{name:'Hello in RS2 order (E1, 47, 48, 40, 41)',pre:[],max:35,async run(t){
   const rp=await readRpm();const vb=await step(t,'3C 02 plug voltage before discovery',0x3c,[0x02],2500,{valid:V.two});
   const vv=isValid(vb)?(vb.reply.d[0]|vb.reply.d[1]<<8)/1000:null;
-  t.decoded.engine_before_discovery={rpm:rp.rpm,rpm_source:rp.src,plug_volts:vv,state:rp.rpm===null?'unknown':rp.rpm<=300?'engine off':'engine running'};
+  t.decoded.engine_before_discovery={rpm:rp.rpm,rpm_source:rp.src,plug_volts:vv,state:rp.rpm!==null?(rp.rpm<=300?'engine off':'engine running'):vv===null?'unknown':vv>=13.4?'engine running (by voltage)':vv<=13?'engine off (by voltage)':'unknown'};
   S.i1Rpm=rp.rpm;S.i1Volts=vv;
   const v=await step(t,'E1 versions',0xe1,[],5000,{valid:V.e1});
   if(isValid(v)){const d=v.reply.d,f=i=>ascii(d.slice(i*16,i*16+16));S.fw={bootloader:f(0),firmware:f(1),database:f(2)};t.decoded.versions=S.fw}
@@ -246,19 +256,6 @@ const TESTS={
   else{res(t,'stopped','The parked check failed: '+[a,b,r,c].map(x=>x.label+': '+x.result.why).join('; '));S.stop=true}}},
  I4:{name:'Re-discovery after "not ready" (47, wait 2 s, 48)',pre:[],max:250,async run(t){
   if(await reDiscover(t))res(t,'ok','47 and 48 both answered C1 00');else res(t,'inconclusive','Re-discovery did not finish with C1 00')}},
- T1:{name:'Mode 06 raw, per-cylinder misfire (AD 05)',pre:['I1','I2','I3'],need:'on',max:365,note:'Up to 120 s per try, 3 tries (up to about 6 minutes). Firmware 01.05.22 is below RS2\'s 01.06.03 gate; only the truck can tell us the answer.',async run(t){
-  const r=await step(t,'05 Mode 06',0x05,[],120000,{retries:2,valid:V.any});
-  if(!isValid(r)){res(t,r.result.cls,r.result.why,r.result.cls==='unsupported'?'strong evidence against':'not established');return}
-  const m=O.parseMode06(r.reply.d);t.decoded.records=m.length;t.decoded.bytes=r.reply.d.length;
-  if(!m.length){res(t,'malformed','Data reply did not parse as J1979 Mode 06 records; raw bytes kept','not established');return}
-  t.decoded.misfire=m.filter(x=>x.mid>=0xa2&&x.mid<=0xa9).map(x=>({cylinder:x.mid-0xa1,tid:h2(x.tid),uas:h2(x.uas),value:x.scaled,confirmed_format:x.confirmed}));
-  t.decoded.all=m.map(x=>({mid:h2(x.mid),name:O.MID_NAME(x.mid),tid:h2(x.tid),uas:h2(x.uas),value:x.scaled,min:x.smin,max:x.smax,unit:x.unit,pass:x.pass,raw:x.raw}));
-  res(t,'valid',m.length+' J1979 Mode 06 records','Mode 06 records returned'+(t.decoded.misfire.some(x=>x.confirmed_format)?'; misfire counts in the confirmed format':''))}},
- T2:{name:'O2 sensor bank check (AD 41)',pre:['I1'],max:8,async run(t){
-  const r=await step(t,'41 PID list',0x41,[],8000,{valid:V.any});
-  if(isValid(r)){const d=r.reply.d;S.init.T2=Date.now();t.decoded.has13=d.includes(0x13);t.decoded.has1D=d.includes(0x1d);t.decoded.o2pid=t.decoded.has13?'13':t.decoded.has1D?'1D':'13 (default)';res(t,'valid','PID list read')}else res(t,r.result.cls,r.result.why)}},
- T3:{name:'Mode 05 raw, O2 sensor tests (AD 04)',pre:['I1','I2','T2'],need:'on',max:95,note:'30 s per try, 3 tries. On CAN trucks Mode 05 is normally refused.',async run(t){
-  const r=await step(t,'04 Mode 05',0x04,[],30000,{retries:2,valid:V.any});if(isValid(r)){t.decoded.bytes=r.reply.d.length;res(t,'valid','data reply ('+r.reply.d.length+' bytes); not decoded','data returned; meaning not yet reviewed')}else res(t,r.result.cls,r.result.why,r.result.cls==='unsupported'?'strong evidence against':'not established')}},
  T4:{name:'OEM all-items list (61 01), list only',pre:['I1','I2','I3'],max:90,note:'One shot, 90 s. Saves the list and raw reply only; no items are read until we review what they mean.',async run(t){
   const r=await step(t,'61 01 all items',0x61,[0x01],90000,{valid:V.list});
   if(!isValid(r)){res(t,r.result.cls,r.result.why,r.result.cls==='unsupported'?'strong evidence against':'not established');return}
@@ -282,19 +279,20 @@ const TESTS={
 };
 window.__expTests=TESTS;
 
+// The three buttons Ken asked for (Dec 13 10:31). Mode 05 (AD 04) and Mode 06 (AD 05) are gone: both were refused (C2 04)
+// on the truck three times on Dec 13 and stay recorded as physically rejected.
 const PHASES={
- TA:{name:'Trans temp watch, step 1: key ON, engine OFF (after unplugging the dongle 10 s)',rpm:'off',list:['H','I1']},
- A:{name:'Key ON, engine OFF',rpm:'off',list:['H','I1','B0','T9','T6','T8','T7','T10']},
- B:{name:'Engine running, parked (cold is fine)',rpm:'on',list:['I2','I3','T5','T4']},
- C:{name:'Warm engine, after a 15-20 minute drive, parked and running',rpm:'on',list:['I1','I2','T5','T1','T10','B1','H'],after:{T1:['T2','T3']}},
+ K:{n:1,name:'1. Key ON, engine OFF',need:'off',list:['H','I1','B0','T9','T6','T8','T7'],next:'Next: start the engine, leave it in Park with the parking brake on, and tap 2.'},
+ R:{n:2,name:'2. Engine running, parked',need:'on',tt:[0,2,5,10],next:'Next: drive 15-20 minutes, park with the engine running, and tap 3.'},
+ W:{n:3,name:'3. Warm engine, parked and running',need:'on',tt:[0],list2:['T4','T10','B1','H'],next:'All three done. Tap Download report.'},
 };
-for(const p of Object.values(PHASES))p.max=p.list.reduce((a,id)=>a+TESTS[id].max+3,0)+(p.after?Object.values(p.after).flat().reduce((a,id)=>a+TESTS[id].max,0):0);
+const phName=p=>PHASES[p]?PHASES[p].name:p==='TT'?'Trans temp read':'single test';
 
 // ---------- runner ----------
 const OKC=new Set(['valid','ok']);
 // Init flags that a fresh vehicle discovery (I1 or I4) makes stale, together with the OEM references.
-const DEP=['I2','I3','T2'];
-function freshDiscovery(why){S.ttReady=0;if(S.refs.size)log('OEM references cleared ('+why+'): '+[...S.refs].join(', '));S.refs.clear();for(const k of DEP)delete S.init[k]}
+const DEP=['I2','I3'];
+function freshDiscovery(why){if(S.refs.size)log('OEM references cleared ('+why+'): '+[...S.refs].join(', '));S.refs.clear();for(const k of DEP)delete S.init[k]}
 async function runTest(id,phase){
  const def=TESTS[id];const fresh=['I2','I3'];
  for(const p of def.pre){if(S.stop||S.unstable)return null;if(fresh.includes(p)||!S.init[p]){const r=await runOne(p,phase,'needed before '+id);if(!r||!OKC.has(r.cls)){log(id+' not run: '+p+' did not complete ('+(r?r.why:'not run')+')');return {cls:'not run',why:p+' did not complete'}}}}
@@ -302,11 +300,11 @@ async function runTest(id,phase){
  return runOne(id,phase)}
 async function runOne(id,phase,why){
  const def=TESTS[id];if(!S.inn){log('Not connected');return null}
- const t={id,name:def.name,phase:phase==='TW'?'Trans temp watch, step 2: engine running':phase?PHASES[phase].name:'single test',reason:why||'',started:locTime(Date.now()),t0:now(),steps:[],frames:[],keepalive:0,decoded:{},notes:[],capability:'not established',
-  init:{ken_says:phase==='TW'?'Trans temp watch, step 2: engine running':phase?PHASES[phase].name:'single test',done_this_connection:Object.keys(S.init).filter(k=>S.init[k]),stream:'off',firmware:S.fw&&S.fw.firmware||'not read yet',engine_check:S.phaseCheck||null}};
+ const t={id,name:def.name,phase:phName(phase),reason:why||'',started:locTime(Date.now()),t0:now(),steps:[],frames:[],keepalive:0,decoded:{},notes:[],capability:'not established',
+  init:{ken_says:phName(phase),done_this_connection:Object.keys(S.init).filter(k=>S.init[k]),stream:'off',firmware:S.fw&&S.fw.firmware||'not read yet',engine_check:S.phaseCheck||null}};
  S.cur=t;drawProg(id);
  // An init step's flag is cleared before it runs, so a failure never leaves an older success standing.
- if(['I1','I2','I3','I4','T2'].includes(id))delete S.init[id];
+ if(['I1','I2','I3','I4'].includes(id))delete S.init[id];
  if(id==='I1'||id==='I4')freshDiscovery(id+' starts a fresh vehicle discovery');
  if(!S.unstable&&!S.stop)await linkCheck(t);
  if(S.unstable||S.stop){t.cls='stopped';t.why=S.unstable?'Link unstable: '+S.unstable:'Stop pressed';finish(t);return t}
@@ -324,69 +322,62 @@ function finish(t){t.elapsed_ms=Math.round(now()-t.t0);S.cur=null;
 function markNotRun(ids,phName){for(const id of ids)S.results.push({id,name:TESTS[id].name,phase:phName,started:locTime(Date.now()),cls:'not run',why:'not run (stopped'+(S.unstable?': '+S.unstable:S.stopWhy?': '+S.stopWhy:'')+')',elapsed_ms:0,keepalive:0,steps:[],frames:[],decoded:{},notes:[],init:{}});save()}
 
 async function runPhase(p){
- if(S.running||!S.inn)return;const ph=PHASES[p];S.running=true;S.stop=false;S.stopWhy='';if(!S.tr)S.unstable='not connected';S.phaseRun={p,i:0,n:ph.list.length};draw();
- log('=== '+ph.name+': starting (longest possible run about '+Math.round(ph.max/60)+' min) ===');
- S.phaseLeft=ph.list.slice();
+ if(S.running)return;const ph=PHASES[p];
+ if(!S.inn){S.msg={b:'Not connected.',a:'Turn the key ON, then tap Connect.'};draw();return}
+ if(S.unstable){draw();return}
+ const sched=ph.tt||[],steps=[...(ph.list||[]),...sched.map(m=>'T5@'+m),...(ph.list2||[])];
+ S.running=true;S.stop=false;S.stopWhy='';S.act='';S.msg=null;S.phaseRun={p,i:0,n:steps.length};let good=0,done=0,ttv=[];draw();
+ log('=== '+ph.name+': starting ===');S.phaseLeft=steps.slice();
  try{
-  const v=await linkCheck(null);
-  if(v===null){S.stopWhy='the dongle is not answering';log('Stopped: the dongle is not answering. Unplug it for 10 s, plug it back in, reconnect.');return}
-  const ec=await engineCheck(ph.rpm,ph.name);
-  if(!ec.ok){S.stopWhy=ec.why;S.stop=true;log('Stopped: '+ec.why);return}
-  log('Before starting: '+v.toFixed(2)+' V, RPM '+ec.rpm);
-  const list=ph.list.slice();
-  for(let i=0;i<list.length;i++){
-   S.phaseLeft=list.slice(i);if(S.stop||S.unstable)break;S.phaseRun={p,i,n:list.length};drawProg(list[i]);
-   const r=await runTest(list[i],p);S.phaseLeft=list.slice(i+1);
+  const ec=await engineCheck(ph.need,ph.name);
+  if(!ec.ok){S.stopWhy=ec.why;S.act=ec.act;S.stop=true;S.phaseLeft=[];log('Not started: '+ec.why);return}
+  if(sched.length)S.engineOnAt=Date.now();
+  for(let i=0;i<steps.length;i++){
+   if(S.stop||S.unstable)break;S.phaseRun={p,i,n:steps.length};const id=steps[i];
+   if(id.startsWith('T5@')){const m=+id.slice(3),at=S.engineOnAt+m*60000*(window.__ttScale||1);
+    S.step={t0:now(),rx:[],ms:Math.max(0,at-Date.now()),label:'Next trans temp reading ('+m+' min after start)'};while(Date.now()<at&&!S.stop&&!S.unstable&&S.inn)await sleep(250);S.step=null;
+    if(S.stop||S.unstable)break;drawProg('T5');const row=await ttRead(m+' min',p);S.phaseLeft=steps.slice(i+1).map(x=>x.split('@')[0]);done++;
+    if(row.cls==='valid'){good++;ttv.push(row.f+' °F')}continue}
+   drawProg(id);const r=await runTest(id,p);S.phaseLeft=steps.slice(i+1).map(x=>x.split('@')[0]);done++;
+   if(r&&OKC.has(r.cls))good++;
    if(r&&r.cls==='stopped')break;
-   if(r&&r.cls==='not run'){S.stop=true;S.stopWhy=list[i]+' was not run because '+r.why;break}
-   if(ph.after&&ph.after[list[i]]){if(r&&r.cls==='valid'){list.splice(i+1,0,...ph.after[list[i]]);S.phaseRun.n=list.length;log('T1 returned valid records, so T2 and T3 are added')}else log('T1 did not return valid records, so T2 and T3 are skipped')}
-   await sleep(1500);
-  }
-  if(!S.stop&&!S.unstable){S.phaseLeft=[];if(p==='TA'&&S.init.I1&&S.i1Rpm!==null&&S.i1Rpm!==undefined&&S.i1Rpm<=300){S.ttReady=Date.now();S.engineOnAt=0;log('Step 1 done. Now start the engine, leave it in Park, and tap "Watch trans temp".')}}
+   if(r&&r.cls==='not run'){S.stop=true;S.stopWhy=id+' could not run because '+r.why;break}
+   await sleep(1000)}
  }finally{
-  if(S.stop||S.unstable){markNotRun(S.phaseLeft||[],ph.name);setTimeout(()=>{$('dlCard').scrollIntoView({behavior:'smooth'});$('dlCard').classList.add('warn')},300)}
-  S.running=false;const why=S.unstable?'Stopped: link unstable ('+S.unstable+'). Unplug the dongle 10 s, reconnect, then rerun the phase.':S.stop?'Stopped'+(S.stopWhy?': '+S.stopWhy:'')+'.':'Finished.';
-  log('=== '+ph.name+': '+why+' ===');S.phaseRun=null;S.stop=false;draw();chime()}}
-// ---------- trans temp watch (experimental) ----------
-// Repeats the only sequence that ever returned a value (Dec 13 9:31): discovery (I1) with the engine OFF, then after the
-// engine starts, I2, I3, 61 2B 04, 62 [ref] with NO new discovery. Then one control: fresh I1 with the engine running, then T5.
+  const stopped=S.stop||S.unstable;
+  if(stopped&&S.phaseLeft&&S.phaseLeft.length)markNotRun(S.phaseLeft,ph.name);
+  S.running=false;S.phaseRun=null;const t=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  if(S.unstable){ph.last='Stopped at '+t+': '+S.unstable;S.msg=null}
+  else if(stopped){ph.last=(done?'Stopped at '+t+': ':'Not started at '+t+': ')+(S.stopWhy||'Stop pressed');S.msg={b:ph.last,a:S.act||('Tap '+ph.n+' to run it again.'),kind:'bad'}}
+  else{ph.last='Done at '+t+': '+good+' of '+done+' steps answered'+(ttv.length?'; trans temp '+ttv.join(', ')+' (if ÷64, unconfirmed)':sched.length?'; no trans temp value':'')+'.';S.msg={b:ph.last,a:ph.next,kind:'good'}}
+  savePh();log('=== '+ph.name+': '+ph.last+' ===');S.stop=false;draw();chime()}}
+function savePh(){try{localStorage.setItem('dakExpPh',JSON.stringify(Object.fromEntries(Object.entries(PHASES).map(([k,v])=>[k,v.last||'']))))}catch(e){}}
+try{const o=JSON.parse(localStorage.getItem('dakExpPh')||'{}');for(const k in o)if(PHASES[k])PHASES[k].last=o[k]}catch(e){}
+// ---------- trans temp (experimental) ----------
+// Every value so far (Dec 13: 9:31, 10:16, 10:26) came when 61 2B 04 took about 4.3 s right after a hello. Quick 0.3 s answers
+// were followed by C2 02. So: read once; if there is no value, do a fresh hello (I1) and try once more (what worked at 10:26).
 S.tt=(()=>{try{return JSON.parse(localStorage.getItem('dakExpTT')||'[]')}catch(e){return []}})();
 async function ttRound(label,mode){
- const q=await runTest('BQ',mode);const r=await runTest('T5',mode);const g=x=>x&&x.decoded&&x.decoded.readings;
+ const q=await runTest('BQ',mode);if(S.stop||S.unstable)return {cls:'not run',n:label};const r=await runTest('T5',mode);const g=x=>x&&x.decoded&&x.decoded.readings;
  const st61=r&&r.steps?r.steps.find(x=>/^61/.test(x.label)):null,st62=r&&r.steps?r.steps.find(x=>/^62/.test(x.label)):null;
- const row={n:label,time:new Date().toLocaleTimeString(),cls:r?r.cls:'not run',raw:r&&r.decoded?r.decoded.raw??null:null,f:r&&r.decoded&&r.decoded.candidates?r.decoded.candidates.raw_div64_F:null,
+ const row={n:label,phase:phName(mode),time:new Date().toLocaleTimeString(),cls:r?r.cls:'not run',raw:r&&r.decoded?r.decoded.raw??null:null,f:r&&r.decoded&&r.decoded.candidates?r.decoded.candidates.raw_div64_F:null,
   coolant_F:g(q)?g(q).coolant_F.last:null,rpm:g(q)?g(q).rpm.last:null,volts:q&&q.decoded?q.decoded.plug_volts_end??q.decoded.plug_volts_start:null,
   connection_age_s:S.connectedAt?Math.round((Date.now()-S.connectedAt)/1000):null,engine_running_s:S.engineOnAt?Math.round((Date.now()-S.engineOnAt)/1000):null,
-  discovery:S.init.I1?('I1 at '+new Date(S.init.I1).toLocaleTimeString()+' with RPM '+(S.i1Rpm??'unknown')+', '+(S.i1Volts??'?')+' V'+(S.i1Rpm!==null&&S.i1Rpm!==undefined?(S.i1Rpm<=300?' (engine off)':' (engine running)'):'')):'none',
+  discovery:S.init.I1?('I1 at '+new Date(S.init.I1).toLocaleTimeString()+' with RPM '+(S.i1Rpm??'unknown')+', '+(S.i1Volts??'?')+' V'+(S.i1Rpm!==null&&S.i1Rpm!==undefined?(S.i1Rpm<=300?' (engine off)':' (engine running)'):S.i1Volts?(S.i1Volts>=13.4?' (engine running by voltage)':S.i1Volts<=13?' (engine off by voltage)':''):'')):'none',
   init_flags:Object.keys(S.init).filter(k=>S.init[k]),ref:r&&r.decoded?r.decoded.reference||null:null,
   ms_61:st61&&st61.attempts[0]?st61.attempts[0].elapsed_ms:null,ms_62:st62&&st62.attempts[0]?st62.attempts[0].elapsed_ms:null,reply_62:st62?(st62.reply_kind||'')+' '+(st62.reply_hex||st62.result.why):'',why:r?r.why:''};
  S.tt.push(row);try{localStorage.setItem('dakExpTT',JSON.stringify(S.tt))}catch(e){}draw();return row}
-// Timed series: readings at these minutes after the engine started (Ken: 0, 2, 5, 10), then one control after a fresh discovery.
-async function runWatch(){
- if(S.running||!S.inn)return;
- if(!S.ttReady){log('Trans temp watch: do step 1 first (key ON, engine OFF) on this connection. Nothing was sent.');S.stopWhy='step 1 not done';markNotRun(['T5'],'Trans temp watch');draw();return}
- const sched=window.__ttSched||[0,2,5,10];
- S.running=true;S.stop=false;S.stopWhy='';S.phaseRun={p:'TW',i:0,n:sched.length+1};draw();
- log('=== Trans temp watch: readings at '+sched.join(', ')+' min after start, then one control ===');
- try{
-  const ec=await engineCheck('on','trans temp watch');if(!ec.ok){S.stopWhy=ec.why;S.stop=true;log('Stopped: '+ec.why);markNotRun(['T5'],'Trans temp watch');return}
-  S.engineOnAt=S.engineOnAt||Date.now();
-  for(let k=0;k<sched.length;k++){
-   const at=S.engineOnAt+sched[k]*60000*(window.__ttScale||1);
-   S.step={t0:now(),rx:[],ms:Math.max(0,at-Date.now()),label:'Waiting for the '+sched[k]+' min reading'};while(Date.now()<at&&!S.stop&&!S.unstable&&S.inn)await sleep(250);S.step=null;
-   if(S.stop||S.unstable)break;S.phaseRun={p:'TW',i:k,n:sched.length+1};drawProg('T5');
-   await ttRound(sched[k]+' min','TW');
-  }
-  if(!S.stop&&!S.unstable){S.phaseRun={p:'TW',i:sched.length,n:sched.length+1};log('Control: fresh discovery with the engine running, then T5 once');
-   const i=await runOne('I1','TW','control: fresh discovery with the engine running');
-   if(i&&OKC.has(i.cls))await ttRound('control (fresh I1, engine running)','TW')}
- }finally{S.running=false;S.phaseRun=null;const why=S.unstable?'Stopped: link unstable ('+S.unstable+')':S.stop?'Stopped'+(S.stopWhy?': '+S.stopWhy:''):'Finished';log('=== Trans temp watch: '+why+' ===');S.stop=false;draw();chime()}}
-// One trans temp reading with coolant, RPM and voltage next to it, any time (after the drive, after a power cycle).
-async function runTTNow(){if(S.running||!S.inn)return;S.running=true;S.stop=false;S.stopWhy='';draw();
- try{const ec=await engineCheck('on','trans temp now');if(!ec.ok){S.stopWhy=ec.why;log('Not run: '+ec.why);markNotRun(['T5'],'Trans temp now');return}
-  await ttRound('now','TW')}finally{S.running=false;S.stop=false;draw()}}
-async function runSingle(id){if(S.running||!S.inn)return;S.running=true;S.stop=false;S.stopWhy='';draw();
- try{const ec=await engineCheck(TESTS[id].need,'single test '+id);if(!ec.ok){S.stopWhy=ec.why;log(id+' not run: '+ec.why);markNotRun([id],'single test');return}
+async function ttRead(label,mode){
+ let row=await ttRound(label,mode);
+ if(row.cls!=='valid'&&!S.stop&&!S.unstable){log('No trans temp value ('+row.why+'). Fresh hello, then one more try.');
+  const i=await runOne('I1',mode,'fresh hello before a trans temp retry');
+  if(i&&OKC.has(i.cls)&&!S.stop&&!S.unstable)row=await ttRound(label+', retry after fresh hello',mode)}
+ return row}
+async function runTTNow(){if(S.running||!S.inn)return;S.running=true;S.stop=false;S.stopWhy='';S.msg=null;draw();
+ try{const ec=await engineCheck('on','trans temp now');if(!ec.ok){S.msg={b:ec.why,a:ec.act,kind:'bad'};log('Not run: '+ec.why);return}
+  const r=await ttRead('now','TT');S.msg={b:r.cls==='valid'?'Trans temp raw '+r.raw+' = '+r.f+' °F if ÷64 (unconfirmed).':'No trans temp value: '+r.why,a:''}}finally{S.running=false;S.stop=false;draw()}}
+async function runSingle(id){if(S.running||!S.inn)return;S.running=true;S.stop=false;S.stopWhy='';S.msg=null;draw();
+ try{const ec=await engineCheck(TESTS[id].need,'single test '+id);if(!ec.ok){S.msg={b:id+' not run: '+ec.why,a:ec.act,kind:'bad'};log(id+' not run: '+ec.why);markNotRun([id],'single test');return}
   await runTest(id,null)}finally{S.running=false;S.stop=false;draw()}}
 
 function chime(){try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.connect(g);g.connect(a.destination);o.frequency.value=880;g.gain.value=.08;o.start();setTimeout(()=>{o.stop();a.close()},250)}catch(e){}if(navigator.vibrate)navigator.vibrate(200)}
@@ -429,38 +420,42 @@ function testRow(id){const d=TESTS[id],r=last(id);
  return '<div class="xrow"><div><b>'+id+'</b> '+d.name+'<div class="note" style="margin:2px 0 0">'+(d.note?d.note+' ':'')+'Longest possible: about '+(d.max>=90?Math.round(d.max/60)+' min':d.max+' s')+(d.need?'. Needs the engine '+(d.need==='on'?'running':'off'):'')+'.</div>'+(r?'<div class="xres"><span class="pill '+PILL[r.cls]+'">'+r.cls+'</span> '+esc(r.why)+(r.capability&&r.capability!=='not established'?' · <i>'+esc(r.capability)+'</i>':'')+' · '+(r.elapsed_ms/1000).toFixed(1)+' s · '+r.started+'</div>':'')+'</div><button data-one="'+id+'"'+(S.inn&&!S.running?'':' disabled')+'>Run '+id+'</button></div>'}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 function draw(){
- for(const p of Object.keys(PHASES)){const el=$('ph'+p);if(!el)continue;const ph=PHASES[p];
-  el.querySelector('.list').innerHTML=ph.list.concat(ph.after?Object.values(ph.after).flat():[]).filter((x,i,a)=>a.indexOf(x)===i).map(testRow).join('');
-  el.querySelector('.runph').disabled=!S.inn||S.running}
- const tt=$('ttTable');if(tt)tt.innerHTML=S.tt.length?'<table style="width:100%;font-size:14px;border-collapse:collapse"><tr><th align=left>#</th><th align=left>Time</th><th align=left>Raw</th><th align=left>°F if ÷64</th><th align=left>Coolant °F</th><th align=left>RPM</th><th align=left>61 ms</th><th align=left>Result</th></tr>'+S.tt.map(r=>'<tr><td>'+esc(r.n)+'</td><td>'+r.time+'</td><td>'+(r.raw??'—')+'</td><td>'+(r.f??'—')+'</td><td>'+(r.coolant_F??'—')+'</td><td>'+(r.rpm??'—')+'</td><td>'+(r.ms_61??'—')+'</td><td>'+esc(r.cls)+'</td></tr>').join('')+'</table>':'<p class="note">No readings yet.</p>';
- const wb=$('ttWatch');if(wb)wb.disabled=!S.inn||S.running||!S.ttReady;const wn=$('ttNow');if(wn)wn.disabled=!S.inn||S.running;
- $('other').innerHTML=['H','B0','B1','I4','T2','T3'].map(testRow).join('');
- const bn=$('banner');if(bn){let m='',act='';
-  if(!S.tr){m='Not connected.';act='Tap Connect.'}
-  else if(S.unstable){m='Stopped: '+S.unstable+'.';act='Nothing more will be sent on this connection. Tap Reconnect.'}
-  else if(S.stopWhy&&!S.running){m='Last run stopped: '+S.stopWhy;act=''}
-  bn.hidden=!m;bn.querySelector('b').textContent=m;bn.querySelector('span').textContent=act;$('reconBtn').hidden=!(S.tr&&S.unstable)}
- $('stopBtn').disabled=!S.running;$('connBtn').disabled=!!S.tr;$('discBtn').disabled=!S.tr;
+ // one status line: what is happening, and what to tap
+ let b,a,kind='';
+ if(S.running){const ph=S.phaseRun;b=ph?phName(ph.p)+': step '+(ph.i+1)+' of '+ph.n:'Running…';a='Stay parked. Keep this screen on and the phone near the truck.'}
+ else if(!S.tr){b='Not connected.';a='Turn the key ON, then tap Connect.';if(S.msg&&S.msg.kind==='bad'){b=S.msg.b+' Not connected.'}}
+ else if(S.unstable){b='Stopped: '+S.unstable+'.';a='Nothing more will be sent on this connection. Unplug the dongle for 10 seconds, plug it back in, then tap Reconnect.';kind='bad'}
+ else if(S.msg){b=S.msg.b;a=S.msg.a;kind=S.msg.kind||''}
+ else{b='Connected.';a='Key ON with the engine OFF: tap 1. Engine already running: tap 2.'}
+ $('stB').textContent=b;$('stA').textContent=a;$('status').className='card status '+kind;
+ const cb=$('connBtn');cb.hidden=!!S.tr&&!S.unstable;cb.textContent=S.tr&&S.unstable?'Reconnect':'Connect';cb.disabled=S.running;
+ $('stopBtn').hidden=!S.running;
+ for(const p of Object.keys(PHASES)){const btn=$('run'+p);if(btn)btn.disabled=S.running;const r=$('res'+p);if(r)r.textContent=PHASES[p].last||''}
+ const tt=$('ttTable');if(tt)tt.innerHTML=S.tt.length?'<table class="tt"><tr><th>Time</th><th>When</th><th>°F if ÷64</th><th>Raw</th><th>Coolant °F</th><th>RPM</th><th>61 ms</th></tr>'+S.tt.slice(-12).reverse().map(r=>'<tr><td>'+r.time+'</td><td>'+esc(r.n)+'</td><td><b>'+(r.f??'—')+'</b></td><td>'+(r.raw??esc(r.cls))+'</td><td>'+(r.coolant_F??'—')+'</td><td>'+(r.rpm??'—')+'</td><td>'+(r.ms_61??'—')+'</td></tr>').join('')+'</table>':'<p class="note" style="margin:0">No readings yet. Buttons 2 and 3 take them.</p>';
+ $('other').innerHTML=Object.keys(TESTS).filter(k=>!/^I[234]$/.test(k)).map(testRow).join('');
  $('fw').textContent=S.fw?'Dongle firmware '+S.fw.firmware+', bootloader '+S.fw.bootloader:'';
  const rs=S.results.slice().reverse();
- $('results').innerHTML=rs.length?rs.map(r=>'<details><summary><span class="pill '+PILL[r.cls]+'">'+r.cls+'</span> <b>'+r.id+'</b> '+esc(r.name)+' · '+r.started+(r.cls!=='valid'&&r.cls!=='ok'?'<div class="note" style="margin:2px 0 0 22px">'+esc(r.why)+'</div>':'')+'</summary><pre class="xpre">'+esc(maskTxt(JSON.stringify({why:r.why,elapsed_s:r.elapsed_ms/1000,keepalives:r.keepalive,decoded:r.decoded,notes:r.notes,init:r.init,steps:r.steps.map(s=>({label:s.label,tx:s.tx,reply:s.reply_kind?(s.reply_kind+' '+s.reply_hex.slice(0,600)):'none',attempts:s.attempts.map(a=>({n:a.n,ms:a.elapsed_ms,result:a.why}))}))},null,1)))+'</pre></details>').join(''):'<p class="note">No results yet.</p>';
- $('count').textContent=S.results.length+' result'+(S.results.length===1?'':'s')+' saved in this browser';
+ $('results').innerHTML=rs.length?rs.slice(0,150).map(r=>'<details><summary><span class="pill '+(PILL[r.cls]||'')+'">'+r.cls+'</span> <b>'+r.id+'</b> '+esc(r.name)+' · '+r.started+(r.cls!=='valid'&&r.cls!=='ok'?'<div class="note" style="margin:2px 0 0 22px">'+esc(r.why)+'</div>':'')+'</summary><pre class="xpre">'+esc(maskTxt(JSON.stringify({why:r.why,elapsed_s:r.elapsed_ms/1000,keepalives:r.keepalive,decoded:r.decoded,notes:r.notes,init:r.init,steps:(r.steps||[]).map(s=>({label:s.label,tx:s.tx,reply:s.reply_kind?(s.reply_kind+' '+s.reply_hex.slice(0,600)):'none',attempts:s.attempts.map(a=>({n:a.n,ms:a.elapsed_ms,result:a.why}))}))},null,1)))+'</pre></details>').join(''):'<p class="note">No results yet.</p>';
+ $('count').textContent=S.results.length+' result'+(S.results.length===1?'':'s')+' and '+S.tt.length+' trans temp reading'+(S.tt.length===1?'':'s')+' saved in this browser';
+ $('discBtn').disabled=!S.tr;
  drawProg()}
 function drawProg(id){const pr=$('prog');
  if(!S.running){pr.hidden=true;return}pr.hidden=false;
- const ph=S.phaseRun;$('progTxt').textContent=(ph?(ph.p==='TW'?'Trans temp watch':PHASES[ph.p].name)+': step '+(ph.i+1)+' of '+ph.n+' · ':'')+(id?id+' '+TESTS[id].name:(S.cur?S.cur.id+' '+S.cur.name:''));
+ const ph=S.phaseRun;$('progTxt').textContent=(id&&TESTS[id]?id+' '+TESTS[id].name:(S.cur?S.cur.id+' '+S.cur.name:''));
+ if(ph)$('stB').textContent=phName(ph.p)+': step '+(ph.i+1)+' of '+ph.n;
  $('bar').style.width=ph?Math.round(100*ph.i/ph.n)+'%':'50%';drawWait()}
 function drawWait(){const el=$('wait');if(!el)return;if(!S.step){el.textContent=S.stop?'Stopping after the current request…':'';return}
- const s=(now()-S.step.t0)/1000;el.textContent=S.step.label+': waiting '+s.toFixed(0)+' s of '+(S.step.ms/1000)+' s'+(S.cur&&S.cur.keepalive?' · dongle busy signals: '+S.cur.keepalive:'')+(S.stop?' · will stop after this':'')}
+ const s=(now()-S.step.t0)/1000,left=Math.max(0,S.step.ms/1000-s);el.textContent=S.step.label+(S.step.ms>=60000?': about '+Math.floor(left/60)+':'+String(Math.floor(left%60)).padStart(2,'0')+' to go':': waiting '+s.toFixed(0)+' s of '+(S.step.ms/1000)+' s')+(S.cur&&S.cur.keepalive?' · dongle busy signals: '+S.cur.keepalive:'')+(S.stop?' · will stop after this':'')}
 setInterval(drawWait,1000);
 
+async function reconnect(){const t=S.tr;S.tr=null;S.inn=null;S.init={};S.refs=new Set();if(t)try{await t.close()}catch(e){}S.unstable='';S.stopWhy='';S.msg=null;setConn('Not connected',false);draw();connect()}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.one)runSingle(b.dataset.one);
- if(b.dataset.ph)runPhase(b.dataset.ph);if(b.id==='ttWatch')runWatch();if(b.id==='ttNow')runTTNow();if(b.id==='ttClr'){S.tt=[];localStorage.removeItem('dakExpTT');draw()}
- if(b.id==='connBtn')connect();if(b.id==='reconBtn'){(async()=>{const t=S.tr;S.tr=null;S.inn=null;S.init={};S.refs=new Set();if(t)try{await t.close()}catch(e){}S.unstable='';S.stopWhy='';setConn('Not connected',false);draw();connect()})()}if(b.id==='discBtn')disconnect();
+ if(b.dataset.ph)runPhase(b.dataset.ph);if(b.id==='ttNow')runTTNow();if(b.id==='ttClr'){S.tt=[];localStorage.removeItem('dakExpTT');draw()}
+ if(b.id==='connBtn'){if(S.tr)reconnect();else connect()}if(b.id==='discBtn')disconnect();
  if(b.id==='stopBtn'){S.stop=true;drawWait();log('Stop asked. The current request finishes or times out first.')}
  if(b.id==='dlBtn')exportAll();if(b.id==='txtBtn')exportText();
- if(b.id==='clrBtn'){if(b.dataset.sure){S.results=[];save();draw();b.textContent='Clear saved results';delete b.dataset.sure}else{b.dataset.sure=1;b.textContent='Tap again to clear'}}
+ if(b.id==='clrBtn'){if(b.dataset.sure){S.results=[];S.tt=[];localStorage.removeItem('dakExpTT');for(const p in PHASES)PHASES[p].last='';savePh();save();draw();b.textContent='Clear saved results';delete b.dataset.sure}else{b.dataset.sure=1;b.textContent='Tap again to clear'}}
 });
 window.addEventListener('beforeunload',e=>{if(S.running){e.preventDefault();e.returnValue=''}});
 try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}
