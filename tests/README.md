@@ -14,3 +14,7 @@ Nothing here talks to a real truck or dongle.
   - `browser_tests_g.js`: sensor sweep while recording in Garage view; this catches the stream race fixed in v24
   - `browser_inn.js`: code scan and erase
   - `browser_recover.js`: an interrupted recording is recovered
+
+## Maddox experiments page (experiments.html, exp.js, exp_packets.js)
+- `node tests/exp_packets.test.js`: every packet on the page's allowlist matches the reviewed test table byte for byte, and forbidden commands are refused.
+- `node tests/browser_exp.js`: runs all three phases against fake_inn.js (baseline stream, Mode 06 decode, C2 02/C2 04/00 00 classes, VIN masking, the stop rule with a silent dongle, the export).

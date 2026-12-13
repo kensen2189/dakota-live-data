@@ -1,0 +1,32 @@
+// Maddox experiments: the ONLY packets the experiments page may send, from the reviewed test table (rev 2).
+// Key = command byte + data bytes (hex). The page builds AD cmd len data sum8 from these and refuses anything else.
+// 62 is the only exception: it is allowed with a 2-byte, non-zero item reference that the dongle itself just returned to 61.
+// Excluded on purpose (never on this list): AD 06 (Mode 08 and actuations), 4A subs other than 06, 49, 3E, 70-75, FB,
+// 8C-8E, E2-E6 and E5 (chip id), EE, F0-F3, 0x80 tunnel, 3C subs other than 01/02, any erase/reset/flash command.
+window.EXP_PACKETS={
+ 'E1:':'H / I1: bootloader, firmware, database version strings',
+ 'E7:':'H: product id',
+ '47:':'I1 / I4: clear vehicle discovery info',
+ '48:':'I1 / I4: start vehicle discovery',
+ '40:':'I1: VIN (masked everywhere)',
+ '41:':'I1 / T2: supported Mode 01 PID list',
+ '43:':'I2 / I3 / B: reset the single-read / stream setup',
+ '45:':'I3: do the single read',
+ '46:00':'I2 / B: stop the live stream',
+ '46:01':'B: start the live stream',
+ '42:32 00 00 0D':'I3: single read of vehicle speed (RS2 form)',
+ '42:64 00 01 0C 05 0D 0B 11 06 07 42':'B0/B1: proven DakotaScan stream (RPM, coolant, speed, MAP, TPS, STFT B1, LTFT B1, module voltage)',
+ '3C:01':'B / phase check: RPM measured by the dongle',
+ '3C:02':'B / link check: battery voltage at the plug',
+ '05:':'T1: Mode 06 raw (GET_RAW_SID6)',
+ '04:':'T3: Mode 05 raw',
+ '61:01':'T4: OEM all-items list',
+ '61:2B 04':'T5: OEM item 0x042B, transmission fluid temp',
+ '61:2F 04':'T10: OEM item 0x042F, tire pressure (RS2 Service Checks)',
+ '4B:':'T6: IM readiness (offline-mode read)',
+ '01:':'T7: vehicle data buffer',
+ '4A:06 00':'T8: stored vehicle profiles list (read)',
+ '03:':'T9: freeze frame',
+ '3F:':'T9: code counts'};
+window.EXP_ALLOWED=(c,d)=>{const h=x=>x.toString(16).padStart(2,'0').toUpperCase();
+ return !!window.EXP_PACKETS[h(c)+':'+Array.from(d,h).join(' ')]||(c===0x62&&d.length===2&&(d[0]|d[1])!==0)};
