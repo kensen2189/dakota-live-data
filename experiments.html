@@ -31,7 +31,9 @@ h3{margin:0 0 6px;font-size:21px}
  <p class="note" style="margin:0">Read-only, parked only. Close RepairSolutions2 and DakotaScan first; the dongle takes one connection at a time.</p>
  <div class="card status" id="status">
   <b id="stB">Not connected.</b><span id="stA" class="note">Turn the key ON, then tap Connect.</span>
+  <div id="ask" hidden><p class="note" id="askHint" style="margin:0 0 8px"></p><div class="row"><button class="pri" id="askOn">Engine is running</button><button class="pri" id="askOff">Engine is OFF, key ON</button></div></div>
   <button class="pri" id="connBtn">Connect</button>
+  <div class="note" id="startLine" style="margin-top:6px"></div>
   <div id="prog" hidden><div class="barw"><div id="bar"></div></div><div class="note" id="progTxt"></div><div class="note" id="wait"></div></div>
   <button id="stopBtn" hidden>Stop</button>
  </div>
@@ -40,7 +42,7 @@ h3{margin:0 0 6px;font-size:21px}
   <div class="res" id="resK"></div>
  </div>
  <div>
-  <button class="pri big" data-ph="R" id="runR">2. Engine running, parked<small>About 11 minutes. Trans temp right away, then at 2, 5 and 10 minutes, with coolant, RPM and voltage.</small></button>
+  <button class="pri big" data-ph="R" id="runR">2. Engine running, parked<small>About 11 minutes. Trans temp right away, then at 2, 5 and 10 minutes, with coolant, RPM and voltage. No re-init between readings.</small></button>
   <div class="res" id="resR"></div>
  </div>
  <div>
@@ -48,7 +50,7 @@ h3{margin:0 0 6px;font-size:21px}
   <div class="res" id="resW"></div>
  </div>
  <div class="card"><h3>Trans temp readings (experimental)</h3><div id="ttTable"></div>
-  <p class="note" style="margin:8px 0 0">°F assumes raw ÷ 64, which is not confirmed yet. If a reading gets no value, the page does a fresh hello and tries once more.</p></div>
+  <p class="note" style="margin:8px 0 0">°F assumes raw ÷ 64, which is not confirmed yet. Button 2 never re-initializes, so its readings show what happens on their own. Button 3 and "Read trans temp now" do one fresh hello and retry when a reading has no value; those rows are labeled "retry".</p></div>
  <button class="pri big" id="dlBtn" style="text-align:center">Download report</button>
  <p class="note" id="count" style="margin:-6px 0 0;text-align:center"></p>
  <div class="card"><details><summary><b>Details</b> (single tests, results, log)</summary>
@@ -62,5 +64,5 @@ h3{margin:0 0 6px;font-size:21px}
 </div>
 <script src="obd.js?v=30"></script>
 <script src="exp_packets.js?v=3"></script>
-<script src="exp.js?v=6"></script>
+<script src="exp.js?v=7"></script>
 </body></html>

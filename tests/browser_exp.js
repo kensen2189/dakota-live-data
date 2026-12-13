@@ -31,30 +31,45 @@ await p.evaluate(()=>{window.__rpmv=849;window.__rpm0=0;window.__mv=14300});let 
 await p.click('#runK');await idle();let st=await ST();
 ok(/engine is running/i.test(st)&&/Turn the engine off/.test(st)&&(await W()).slice(w0).every(x=>/^ad 3c/.test(x)),'1 refused with the engine running: '+st);
 ok(/Not started/.test(await p.textContent('#resK')),'button 1 result line: '+await p.textContent('#resK'));
-// voltage in between and no RPM: refused, never guessed
-await p.evaluate(()=>{window.__fk={no3c01:1,no0c:1};window.__mv=13200});await p.click('#runK');await idle();st=await ST();
-ok(/Could not tell/.test(st),'unknown engine state refused: '+st);
-// 1 when 3C 01 only answers after the hello (Dec 13 10:23): voltage decides, everything runs
+const answer=sel=>p.waitForSelector(sel,{state:'visible',timeout:60000}).then(e=>e.click());
+// RPM not readable: the page asks (voltage is only a hint). Stop instead of answering = not run.
+await p.evaluate(()=>{window.__fk={no3c01:1,no0c:1};window.__mv=13200});await p.click('#runK');await p.waitForSelector('#askOn',{state:'visible'});
+ok(/Is the engine running/.test(await ST())&&/only a hint/.test(await p.textContent('#askHint')),'RPM unreadable: page asks, voltage shown as a hint: '+await p.textContent('#askHint'));
+w0=(await W()).length;await p.click('#stopBtn');await idle();st=await ST();
+ok(/not confirmed/.test(st)&&!(await W()).slice(w0).length,'no answer: refused, nothing sent: '+st);
+// Ken says running: button 1 refuses
+await Promise.all([answer('#askOn'),p.click('#runK')]);await idle();st=await ST();
+ok(/Ken confirmed: engine running/.test(st),'Ken says running: button 1 refuses: '+st);
+// 1 when 3C 01 only answers after the hello (Dec 13 10:23): Ken confirms engine off, everything runs
 await fresh({rpmAfterHello:1,no0c:1});await p.evaluate(()=>{window.__rpmv=0;window.__rpm0=1;window.__mv=12500});
-await p.click('#runK');await idle();let res=await R();const K=res.filter(r=>/^1\./.test(r.phase));
+await Promise.all([answer('#askOff'),p.click('#runK')]);await idle();let res=await R();const K=res.filter(r=>/^1\./.test(r.phase));
 console.log(K.map(r=>r.id+':'+r.cls).join(' '));
 ok(['H','I1','B0','T9','T6','T8','T7'].every(id=>K.some(r=>r.id===id&&!/not run|stopped/.test(r.cls))),'button 1 runs all its tests (fake: no freeze frame, stream without RPM)');
-const i1=K.find(r=>r.id==='I1');ok(i1.decoded.engine_before_discovery&&i1.decoded.engine_before_discovery.plug_volts===12.5&&/engine off \(by voltage\)/.test(i1.decoded.engine_before_discovery.state),'I1 records RPM and voltage before discovery: '+JSON.stringify(i1.decoded.engine_before_discovery));
-let ex=await p.evaluate(()=>window.__expExport());ok(ex.phase_check.state==='off'&&/12.50 V/.test(ex.phase_check.decided_by),'engine state decided by voltage when RPM is silent: '+ex.phase_check.decided_by);
+const i1=K.find(r=>r.id==='I1');const eb=i1.decoded.engine_before_discovery;ok(eb&&eb.plug_volts===12.5&&/Ken confirmed/.test(eb.state)&&/suggests the engine is off/.test(eb.voltage_hint),'I1 records RPM, voltage hint and Ken\'s confirmation before discovery: '+JSON.stringify(eb));
+let ex=await p.evaluate(()=>window.__expExport());ok(ex.phase_check.state==='off'&&/confirmed by Ken/.test(ex.phase_check.how)&&/12.50 V/.test(ex.phase_check.voltage_hint),'engine state recorded as Ken\'s confirmation, voltage kept as a hint');
 ok(/Done/.test(await p.textContent('#resK'))&&/tap 2/.test(await ST()),'after 1: '+await ST());
-// 2: engine running; the first lookup is quick and gets no value, the page does a fresh hello and retries (10:26)
-await p.evaluate(()=>{window.__fk={tt:3066,ttArm:'first'};window.__rpmv=780;window.__rpm0=0;window.__mv=14300});w0=(await W()).length;
+// the page watches for the real engine start after button 1
+await p.waitForTimeout(2500);await p.evaluate(()=>{window.__rpmv=780;window.__rpm0=0;window.__mv=14300});
+await p.waitForFunction(()=>/Engine start seen/.test(document.getElementById('startLine').textContent),null,{timeout:15000}).catch(()=>{});
+ok(/Engine start seen/.test(await p.textContent('#startLine')),'engine start detected from RPM: '+await p.textContent('#startLine'));
+await p.waitForTimeout(3000);
+// 2: uninterrupted warm-up watch, NO re-init even when a reading has no value
+await p.evaluate(()=>{window.__fk={tt:3066,ttArm:'first'}});w0=(await W()).length;
 await p.click('#runR');await p.waitForTimeout(400);ok(await p.evaluate(()=>!document.getElementById('prog').hidden&&!document.getElementById('stopBtn').hidden&&/step/.test(document.getElementById('stB').textContent)),'progress and Stop shown while running');
-await idle();ex=await p.evaluate(()=>window.__expExport());const tt=ex.trans_temp_watch;
-console.log(JSON.stringify(tt.map(r=>[r.n,r.cls,r.raw,r.f,r.coolant_F,r.rpm,r.volts,r.ms_61])));
-ok(tt[0].cls==='inconclusive'&&/retry after fresh hello/.test(tt[1].n)&&tt[1].raw===3066&&tt[1].f===47.9,'no value, fresh hello, retry gets the value');
-const vals=tt.filter(r=>r.cls==='valid');ok(vals.length===4&&['0 min','2 min','5 min','10 min'].every(m=>vals.some(r=>r.n.startsWith(m))),'readings at 0, 2, 5 and 10 min');
-ok(vals.every(r=>r.coolant_F!==null&&r.rpm!==null&&r.volts>0&&r.ms_61>=0&&r.connection_age_s>=0&&r.engine_running_s>=0&&r.discovery!=='none'),'each reading has coolant, RPM, volts, 61 timing, connection age, engine time, discovery state');
-ok(/Done/.test(await p.textContent('#resR'))&&/47.9/.test(await p.textContent('#resR'))&&/tap 3/.test(await ST()),'after 2: '+await p.textContent('#resR'));
-ok((await p.textContent('#ttTable')).includes('47.9'),'readings table on screen');
-// 3: warm
-await p.evaluate(()=>{window.__fk={tt:8653}});await p.click('#runW');await idle();res=await R();const Wr=res.filter(r=>/^3\./.test(r.phase));
+await idle();ex=await p.evaluate(()=>window.__expExport());let tt=ex.trans_temp_watch;
+console.log(JSON.stringify(tt.map(r=>[r.n,r.series,r.cls,r.raw,r.engine_running_s,r.since_button2_s])));
+ok(tt.length===4&&tt.every(r=>r.series==='warm-up watch (no re-init)'),'button 2: 4 readings, all labeled warm-up watch');
+ok(!(await W()).slice(w0).some(x=>/^ad (47|48) /.test(x))&&!(await R()).some(r=>/^2\./.test(r.phase)&&r.id==='I1'),'button 2 never re-initializes (no 47/48 sent)');
+ok(['0 min','2 min','5 min','10 min'].every(m=>tt.some(r=>r.n.startsWith(m))),'readings at 0, 2, 5 and 10 min after button 2');
+ok(tt.every(r=>r.coolant_F!==null&&r.rpm!==null&&r.volts>0&&r.ms_61>=0&&r.connection_age_s>=0&&r.engine_running_s>r.since_button2_s&&r.engine_start_local&&r.discovery!=='none'),'each reading: coolant, RPM, volts, 61 timing, connection age, time since the real start (longer than since button 2), discovery state');
+ok(ex.engine_start&&ex.engine_start.local&&/RPM rose/.test(ex.engine_start.source)&&ex.engine_start.button2_after_start_s>=0,'report has the real start time separate from button 2: '+JSON.stringify(ex.engine_start));
+ok(/Done/.test(await p.textContent('#resR'))&&/tap 3/.test(await ST()),'after 2: '+await p.textContent('#resR'));
+// 3: warm; a single read with no value gets one fresh hello and a retry, labeled as such
+await p.evaluate(()=>{window.__fk={tt:8653,ttArm:1}});await p.click('#runW');await idle();res=await R();const Wr=res.filter(r=>/^3\./.test(r.phase));
 console.log(Wr.map(r=>r.id+':'+r.cls).join(' '));
+tt=(await p.evaluate(()=>window.__expExport())).trans_temp_watch.slice(4);console.log(JSON.stringify(tt.map(r=>[r.n,r.series,r.cls,r.raw])));
+ok(tt.length===2&&tt[0].series==='single read'&&tt[0].cls==='inconclusive'&&tt[1].series==='retry after fresh hello (re-init)'&&tt[1].raw===8653,'button 3: single read, then a labeled retry after a fresh hello');
+ok((await p.textContent('#ttTable')).includes('135.2')&&(await p.textContent('#ttTable')).includes('warm-up watch'),'readings table shows values and series');
 ok(Wr.some(r=>r.id==='T5'&&r.cls==='valid'&&r.decoded.raw===8653)&&Wr.some(r=>r.id==='T4')&&Wr.some(r=>r.id==='T10'&&r.cls==='unsupported')&&Wr.some(r=>r.id==='B1'&&r.cls==='valid')&&Wr.some(r=>r.id==='H'),'button 3 runs trans temp, T4, T10, B1, H');
 ok(/Download/.test(await ST()),'after 3: '+await ST());
 let w=await W();ok(!w.some(x=>/^ad (05|04) /.test(x)),'Mode 05/06 never sent');
