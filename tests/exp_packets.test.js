@@ -7,7 +7,7 @@ const build=k=>{const [c,d]=k.split(':');const data=d?d.split(' ').map(x=>parseI
 // Exact frames from the review table (the ones it writes out with checksums).
 const TABLE={
  'E1:':'AD E1 00 8E','E7:':'AD E7 00 94','47:':'AD 47 00 F4','48:':'AD 48 00 F5','40:':'AD 40 00 ED','41:':'AD 41 00 EE',
- '43:':'AD 43 00 F0','45:':'AD 45 00 F2','46:00':'AD 46 01 00 F4','42:32 00 00 0D':'AD 42 04 32 00 00 0D 32',
+ '43:':'AD 43 00 F0','45:':'AD 45 00 F2','46:00':'AD 46 01 00 F4','42:32 00 00 0D':'AD 42 04 32 00 00 0D 32','42:32 00 00 05':'AD 42 04 32 00 00 05 2A',
 '61:01':'AD 61 01 01 10','61:2B 04':'AD 61 02 2B 04 3F','61:2F 04':'AD 61 02 2F 04 43',
  '4B:':'AD 4B 00 F8','01:':'AD 01 00 AE','4A:06 00':'AD 4A 02 06 00 FF','03:':'AD 03 00 B0','3F:':'AD 3F 00 EC',
  // Baseline rows: the table gives the bytes but not the checksum; these are the frames DakotaScan already sends on the truck.

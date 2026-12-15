@@ -17,10 +17,11 @@ Every transmission goes through one guard (`connect()` wraps `tr.writeBytes`). B
 | `AD 40 00 ED` | I1: VIN (masked everywhere) |
 | `AD 41 00 EE` | I1: supported Mode 01 PID list |
 | `AD 43 00 F0` | I2, I3, B0/B1/BQ, RPM fallback: reset the single-read / stream setup |
-| `AD 45 00 F2` | I3: do the single read (vehicle speed) |
+| `AD 45 00 F2` | I3, trans temp lab: do the single read (vehicle speed or coolant) |
 | `AD 46 01 00 F4` | I2, B0/B1/BQ, RPM fallback: stop the live stream |
 | `AD 46 01 01 F5` | B0/B1/BQ, RPM fallback: start the live stream |
-| `AD 42 04 32 00 00 0D 32` | I3: single read of vehicle speed (RS2 form) |
+| `AD 42 04 32 00 00 0D 32` | I3, trans temp lab: single read of vehicle speed (RS2 form) |
+| `AD 42 04 32 00 00 05 2A` | trans temp lab: single read of coolant temp (same RS2 form as the speed read, Mode 01 PID 05) |
 | `AD 42 0B 64 00 01 0C 05 0D 0B 11 06 07 42 E8` | B0/B1/BQ, RPM fallback: proven DakotaScan stream (RPM, coolant, speed, MAP, TPS, STFT B1, LTFT B1, module voltage) |
 | `AD 3C 01 01 EB` | Engine check, I1 (before discovery), engine-start watch after button 1: RPM measured by the dongle |
 | `AD 3C 01 02 EC` | Engine check, link check before every test, I1: battery voltage at the plug |

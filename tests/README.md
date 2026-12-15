@@ -21,3 +21,6 @@ Nothing here talks to a real truck or dongle.
 - `node tests/exp_packets.test.js`: every packet on the page's allowlist matches the reviewed test table byte for byte, and forbidden commands are refused.
 - `node tests/gen_command_register.js --check`: COMMAND_REGISTER.md matches the experiments page code (run without `--check` to regenerate it).
 - `node tests/browser_exp.js`: runs the three buttons against fake_inn.js (engine check by RPM, or Ken's confirmation with voltage as a hint; engine start time; button 2 without re-init, refusals with reasons, trans temp retry after a fresh hello, readings at 0/2/5/10 min, Stop, damaged reply and Reconnect, junk bytes, silent dongle, late reply, VIN masking, the export).
+
+## Trans temp lab (tt.html, tt.js)
+- `node tests/browser_tt.js`: one Start against fake_inn.js set so trans temp only answers when 61 comes first after a hello with no live stream since. Checks the try order (engine off, engine start wait, engine running, the repeat loop), per-try context (commands before 61, stream flag, 61/62 timing, connection age, RPM, coolant), background reads, Stop, that every frame is on the allowlist, VIN masking and the saved run. About 3 minutes.

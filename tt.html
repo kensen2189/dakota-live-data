@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111317">
+<title>Trans temp lab</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=33">
+<style>
+.xw{max-width:720px;margin:auto;padding:16px;display:grid;gap:14px}
+.status{position:sticky;top:0;z-index:4;border-left:6px solid #8e96a3}
+#stB{font-size:22px;display:block;margin-bottom:4px}#stA{display:block;margin-bottom:8px}
+#big{font-size:30px;font-weight:700;color:#fff;background:#c8423a;border-radius:10px;padding:16px;text-align:center}
+.bigb{display:block;width:100%;font-size:24px;padding:18px 14px;text-align:center}
+#live{font-size:15px;font-weight:600}
+table.tt{width:100%;font-size:14px;border-collapse:collapse}table.tt th,table.tt td{text-align:left;padding:3px 4px;border-top:1px solid var(--line)}
+td.hit{color:#2f9e6a;font-weight:700}
+#tlog{font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:320px;overflow:auto;background:var(--bg);padding:8px;border-radius:8px}
+#legend div{font-size:13px;margin:3px 0}
+details summary{cursor:pointer;padding:6px 0}
+</style>
+</head>
+<body>
+<header><div class="top"><h1>Trans temp <span>lab</span></h1><a href="./" style="margin-left:auto;color:#c3c9d2">Back to DakotaScan</a></div></header>
+<div class="xw">
+ <div class="card status">
+  <b id="stB">Ready.</b><span id="stA" class="note"></span>
+  <div id="live" class="note"></div>
+ </div>
+ <div id="big" hidden>START THE ENGINE NOW</div>
+ <button class="pri bigb" id="startBtn">Start</button>
+ <button class="bigb" id="stopBtn" hidden>Stop</button>
+ <button class="pri bigb" id="dlBtn">Download</button>
+ <p class="note" id="sum" style="margin:-4px 0 0;text-align:center"></p>
+ <div class="card"><h3 style="margin:0 0 6px">Tries</h3><div id="tries"></div></div>
+ <div class="card"><details><summary><b>What it tries, and the log</b></summary>
+  <p class="note">Parked, read-only. Key ON, engine OFF, then Start. It tries every approach once with the engine off, asks you to start the engine, tries them all again, then keeps cycling for about 25 minutes (tap Stop any time). About 3-5 s between tries, with RPM, coolant, voltage and speed read in between. Only the reviewed experiments list of requests can be sent.</p>
+  <div id="legend"></div>
+  <pre id="tlog"></pre>
+ </details></div>
+</div>
+<script src="obd.js?v=33"></script>
+<script src="exp_packets.js?v=4"></script>
+<script src="tt.js?v=1"></script>
+</body></html>
