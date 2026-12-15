@@ -25,7 +25,7 @@ window.__fake=()=>{
    if(K.junk&&c===K.junk)return this.send([0x11,0x22,0x33]);
    const ok=()=>this.send(fr(0xdd,c+1,[0xc1,0]));
    switch(c){
-    case 0xe1:return this.send(fr(0xda,0xe2,pad([...'V01.00.18'].map(x=>x.charCodeAt(0)),16).concat(pad([...'V01.05.22'].map(x=>x.charCodeAt(0)),16))));
+    case 0xe1:this.scanned=false;return this.send(fr(0xda,0xe2,pad([...'V01.00.18'].map(x=>x.charCodeAt(0)),16).concat(pad([...'V01.05.22'].map(x=>x.charCodeAt(0)),16))));
     case 0x47:return ok();
     case 0x48:this.armed=true;this.armedOnce=true;return setTimeout(()=>K.fail48?this.send(fr(0xdd,0x49,[0xc2,0x05])):ok(),1500);
     case 0x40:return this.send(fr(0xda,0x41,[...'1FAKEVIN000000000'].map(x=>x.charCodeAt(0))));
@@ -43,9 +43,9 @@ window.__fake=()=>{
     case 0x03:return this.send(fr(0xdd,0x04,[0xc2,0x02]));
     case 0x3f:return this.send(fr(0xda,0x40,[0,0,0,0]));
     case 0x3c:{if(d[0]===1){if(K.no3c01||(K.rpmAfterHello&&!this.armedOnce))return;const r=window.__rpmv??850;return this.send(fr(0xda,0x3d,[r&255,r>>8]))}if(d[0]===2){let mv=window.__mv??13940;if(window.__crank){const t=(Date.now()-window.__crank)/1000;mv=t<10?12550:t<11.5?9450+Math.round(Math.random()*400):14100}return this.send(fr(0xda,0x3d,[mv&255,mv>>8]))}return ok()}
-    case 0x61:{if(d.length===1&&d[0]===1){if(K.list61)return this.send(fr(0xda,0x62,K.list61));return this.send(fr(0xdd,0x62,[0xc2,0x04]))}if(d[0]===0x2b){if(K.ttArm){if(K.ttArm==='first'&&!this.armUsed){this.armed=false;this.armUsed=1}const slow=this.armed;this.armed=false;this.ttok=slow;return setTimeout(()=>this.send(fr(0xda,0x62,[0x25,0])),slow?1200:100)}return this.send(fr(0xda,0x62,[0x25,0]))}if(d[0]===0x2f){this.send(fr(0xdd,0xc3,[0,0]));return setTimeout(()=>this.send(fr(0xda,0x62,[0,0])),1500)}return this.send(fr(0xda,0x62,[0,0]))}
-    case 0x62:{if(K.tt&&(!K.ttArm||this.ttok)){const v=new Uint8Array(new Float64Array([K.tt]).buffer);return this.send(fr(0xda,0x63,[d[0],d[1],...v]))}return this.send(fr(0xdd,0x63,[0xc2,0x02]))}
-    case 0x80:{const fn=d[4],sub=d[10];
+    case 0x61:{if(K.c206AfterScan&&this.scanned&&d[0]===0x2b)return this.send(fr(0xdd,0x62,[0xc2,0x06]));if(d.length===1&&d[0]===1){if(K.list61)return this.send(fr(0xda,0x62,K.list61));return this.send(fr(0xdd,0x62,[0xc2,0x04]))}if(d[0]===0x2b){if(K.ttArm){if(K.ttArm==='first'&&!this.armUsed){this.armed=false;this.armUsed=1}const slow=this.armed;this.armed=false;this.ttok=slow;return setTimeout(()=>this.send(fr(0xda,0x62,[0x25,0])),slow?1200:100)}return this.send(fr(0xda,0x62,[0x25,0]))}if(d[0]===0x2f){this.send(fr(0xdd,0xc3,[0,0]));return setTimeout(()=>this.send(fr(0xda,0x62,[0,0])),1500)}return this.send(fr(0xda,0x62,[0,0]))}
+    case 0x62:{if(K.c202Once&&this.scanned2&&!this.did202){this.did202=1;return this.send(fr(0xdd,0x63,[0xc2,0x02]))}if(K.tt&&(!K.ttArm||this.ttok)){const v=new Uint8Array(new Float64Array([K.tt]).buffer);return this.send(fr(0xda,0x63,[d[0],d[1],...v]))}return this.send(fr(0xdd,0x63,[0xc2,0x02]))}
+    case 0x80:{this.scanned=true;this.scanned2=true;const fn=d[4],sub=d[10];
      if(fn===0x64)return this.send(fr(0xda,0x81,pad([0xaa],512)));
      if(sub===3)return this.send(fr(0xda,0x81,H('20 00 00 00 aa 03 01 00 01 01 00 02 00 01 03 00 03 00 09 04 00 11 00 08 00 09 00 31 00 53 01 0b 00 b2 00 32 01')));
      const id=d[13]|d[14]<<8;

@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=34">
+<link rel="stylesheet" href="style.css?v=35">
 </head>
 <body>
 <header>
@@ -23,24 +23,25 @@
 <main>
 
 <section id="dash">
+ <button class="livebtn s-off" id="liveBtn" type="button"><i></i><span><b id="liveTop">Not connected</b><small id="liveSub">Tap to connect to the truck</small></span></button>
  <div class="card rec">
   <button class="recbtn idle" id="recBtn" aria-label="Start recording"><i></i><span id="recLbl">Start recording</span></button>
   <div><label class="sub" style="display:block;margin-bottom:4px">Profile <select id="prof"><option value="all">Comprehensive (every sensor)</option><option value="idle">Rough idle</option><option value="fuel">Fuel system</option><option value="cold">Cold start</option><option value="elec">Electrical</option><option value="hwy">Highway economy</option><option value="trans">Transmission (with trans temp)</option></select></label><div class="big" id="clock">00:00</div><div class="sub" id="recTxt">Connect to the truck, then tap Start recording</div></div>
   <div class="side row"><button id="markBtn">Mark this moment</button><button class="pri" data-go="ask">Ask Claude</button></div>
  </div>
  <div class="card saved" id="saved" hidden></div>
- <div class="card health" id="health"></div>
- <div class="card batt"><div><b>Battery, alternator and other tests</b> <span class="sub">Read-only checks you can run with the truck parked.</span></div><button data-go="tests">Open Tests</button></div>
+ <div class="card health g-only" id="health"></div>
+<div class="card batt g-only"><div><b>Battery, alternator and other tests</b> <span class="sub">Read-only checks you can run with the truck parked.</span></div><button data-go="tests">Open Tests</button></div>
  <div class="card alert" id="alert"></div>
  <div class="card ttc" id="ttCard" hidden>
   <div class="ttv"><span class="lab">Trans temp</span><span class="num" id="ttNum">–</span><span class="u">°F</span><div class="sub" id="ttAge"></div></div>
   <svg id="ttSpark" viewBox="0 0 100 24" preserveAspectRatio="none"></svg>
   <div class="ttctl"><label class="sub"><input type="checkbox" id="ttAuto"> Read every <select id="ttEvery"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label><button id="ttNow">Read now</button>
-  <div class="sub" id="ttMsg">Maddox only. Each read pauses the other sensors for about 7 seconds. °F = raw/64 (provisional).</div></div>
+  <div class="sub" id="ttMsg">Maddox only. Each read pauses the other gauges for about 8 seconds. °F = raw/64 (provisional).</div></div>
  </div>
  <div class="p-only">
   <div class="ess" id="ess"></div>
-  <p class="sub" style="margin-top:10px">Switch to Garage to see every sensor.</p>
+  <p class="sub" style="margin-top:10px">Just the main gauges here. Recording still saves every sensor. Switch to Garage to see all of them, plus the truck health checks.</p>
  </div>
  <div class="g-only">
   <div class="top2">
@@ -160,7 +161,7 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=34"></script>
-<script src="app.js?v=34"></script>
-<script src="health.js?v=30"></script>
+<script src="obd.js?v=35"></script>
+<script src="app.js?v=35"></script>
+<script src="health.js?v=35"></script>
 </body></html>

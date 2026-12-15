@@ -1,5 +1,5 @@
 {
-const VER=34;
+const VER=35;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -12,7 +12,8 @@ const db=(()=>{let p;const open=()=>p||(p=new Promise((ok,bad)=>{const r=indexed
 
 // ---------- state ----------
 const DEFAULT=['rpm','spd','load','adv','ect','iat','map','tps','stft1','stft2','ltft1','ltft2','fss','o2b1','o2b2','o2b1s2','o2b2s2','volt'];
-const E=['rpm','spd','volt','stft1','stft2','ect'];
+// Phone gauges: only the essentials (trans temp has its own big card above these).
+const E=['rpm','spd','ect','volt','stft1','stft2'];
 const LANES=[['RPM',['rpm']],['Short trims',['stft1','stft2']],['O2 upstream',['o2b1','o2b2']],['Voltage',['volt']]];
 const PRESETS={'Everything':O.PIDS.map(p=>p.key),'Cold start':['ect','iat','volt','rpm','fss','stft1','stft2','o2b1'],'Fuel trims':['rpm','load','map','stft1','stft2','ltft1','ltft2','o2b1','o2b2','fss'],'Catalyst & O2':['o2b1','o2b2','o2b1s2','o2b2s2','cat1','cat2','rpm','load'],'Battery & charging':['volt','rpm','ect','load'],'Highway drive':['spd','rpm','load','map','tps','ect','stft1','stft2','ltft1','ltft2','adv','volt']};
 const st={elm:null,tr:null,sup:null,on:new Set(ls.get('dakOn',DEFAULT)),vals:{},ts:{},hist:{},rate:0,rec:null,codes:null,mon:null,info:ls.get('dakInfo',{}),phone:false,cur:'dash',busy:false};
@@ -52,7 +53,9 @@ async function connect(T,opt={}){
     setConn('Connected · Innova mode',true);ls.set('dakInfo',st.info);
     alertDone(true,'Connected in Innova mode. Live data is running.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
     st.busy=false;route();
-    setTimeout(async()=>{if(st.elm!==inn)return;await readMonitors();if(st.elm===inn&&window.readStatusPids)await readStatusPids();if(st.elm===inn)await readCodesInn(true,true)},8000);return;
+    setTimeout(async()=>{if(st.elm!==inn)return;
+     // Trans temp first, before the code scan: on Dec 15 every read after the module scan got C2 06.
+     if(TT.on&&engineRunning()!==false)await ttRead(false);if(st.elm!==inn)return;await readMonitors();if(st.elm===inn&&window.readStatusPids)await readStatusPids();if(st.elm===inn)await readCodesInn(true,true)},8000);return;
    }catch(e){if(elm){throw e}log('Innova mode did not answer ('+e.message+'). Trying the ELM327 way.');}
   }
   elm=new O.ELM(tr,log);linked={tr,elm};st.cur_elm=elm;
@@ -73,7 +76,7 @@ async function connect(T,opt={}){
  st.busy=false;route();
 }
 async function disconnect(){st.polling=false;if(st.cur_elm)st.cur_elm.stopped=true;const t=st.tr;st.elm=null;st.tr=null;st.raw=null;if(t)await t.close();setConn('Not connected',false)}
-function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on)}
+function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on);if(typeof drawLive==='function')drawLive()}
 
 // ---------- live polling ----------
 function shownKeys(){return st.phone?E.filter(k=>K(k)&&(!st.sup||st.sup.has(K(k).pid))):active()}
@@ -146,12 +149,16 @@ async function ttRead(manual){
    let eng=engineRunning();
    if(eng===null){try{eng=(await e.dongleRpm())>300}catch(x){try{eng=(await e.battV())>=13.4}catch(y){eng=null}}}
    if(eng===false)return {ok:false,skip:true,err:'Engine is off. Trans temp only reads with the engine running.'};
-   return e.transTemp()},'trans temp')}
+   let r=await e.transTemp();
+   // Dec 15 drive (v34, short hello): every read got C2 06 after the code scan. Now every read uses the full hello, and a
+   // C2 06 or C2 02 gets one more full-hello try (so a read pauses the gauges for about 8 s, at most about 16 s).
+   if(!r.ok&&(r.notReady||r.noData)){const r2=await e.transTemp();r2.steps=[...(r.steps||[]),...(r2.steps||[])];r2.retried='second full hello after '+(r.notReady?'C2 06':'C2 02');r=r2}
+   return r},'trans temp')}
  catch(x){res={ok:false,err:x.message}}
  finally{TT.running=false}
  if(st.elm!==e)return;
- const raws=(res.steps||[]).map(s=>s.label.split(' ')[0]+':'+(s.reply||'none')).join(' | ');
- if(!res.skip)reqLog({what:'Trans temp (Maddox OEM item 0x042B)',addr:'dongle',req:'47, 48, 61 2B 04, 62 [ref]',ok:!!res.ok,value:res.ok?+res.f.toFixed(1)+' °F':null,raw:raws+(res.raw!=null?' | double '+res.raw:''),err:res.ok?null:res.err,formula:'8-byte double / 64 = °F (provisional)'});
+ const raws=(res.steps||[]).map(s=>s.label.split(' ')[0]+':'+(s.reply||'none')+' '+s.ms+'ms').join(' | ');
+ if(!res.skip)reqLog({what:'Trans temp (Maddox OEM item 0x042B)',addr:'dongle',req:'E1, 47, 48, 40, 41, 61 2B 04, 62 [ref]'+(res.retried?' (then '+res.retried+')':''),ok:!!res.ok,value:res.ok?+res.f.toFixed(1)+' °F':null,raw:raws+(res.raw!=null?' | double '+res.raw:''),err:res.ok?null:res.err,formula:'8-byte double / 64 = °F (provisional)'});
  if(res.ok){TT.f=res.f;TT.raw=res.raw;TT.at=Date.now();TT.fails=0;TT.hist.push(res.f);if(TT.hist.length>120)TT.hist.shift();TT.msg='Read in '+(res.ms/1000).toFixed(1)+' s';
   if(st.rec)(st.rec.tt=st.rec.tt||[]).push({t:TT.at,f:+res.f.toFixed(1),raw:res.raw});}
  else{if(!res.skip)TT.fails++;TT.msg=res.err+(TT.fails>=3?' · Auto-read paused after 3 misses in a row; tap Read now to try again':'');
@@ -168,7 +175,7 @@ function ttDraw(){
  $('ttNum').classList.toggle('wait',a!=null&&a>TT.every*3);
  const h=TT.hist;$('ttSpark').innerHTML=h.length>1?`<polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h)-1,Math.max(...h)+1)}"/>`:'';
  const eng=engineRunning();
- $('ttMsg').textContent=TT.msg||(eng===false?'Waiting for the engine to run.':'Maddox only. Each read pauses the other sensors for about 7 seconds. °F = raw/64 (provisional).');
+ $('ttMsg').textContent=TT.msg||(eng===false?'Waiting for the engine to run.':'Maddox only. Each read pauses the other gauges for about 8 seconds. °F = raw/64 (provisional).');
  $('ttNow').disabled=TT.running||!ttOk();
 }
 $('ttAuto').checked=TT.on;$('ttEvery').value=String(TT.every);
@@ -483,11 +490,24 @@ function recRow(){const r=st.rec,now=Date.now(),prev=r.last||r.start-1000;
  if(r.last&&now-r.last>5000&&!(r.marks||[]).some(m=>m.gap&&m.t>=r.last-1000))(r.marks=r.marks||[]).push({t:r.last,note:`no rows for ${Math.round((now-r.last)/1000)} s (cause unknown)`,gap:1});r.rows.push([now,...r.keys.map(k=>(st.ts[k]||0)>prev?(st.vals[k]??null):null)]);r.last=now}
 function defaultName(){const h=new Date().getHours();return (h<11?'Morning':h<17?'Afternoon':'Evening')+' drive'}
 function drawRec(){
- const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');$('recLbl').textContent=st.rec?'Stop recording':'Start recording';
+ const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.classList.toggle('on',!!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');$('recLbl').textContent=st.rec?'Stop recording':'Start recording';
  if(st.rec){const e=Math.floor((Date.now()-st.rec.start)/1000);$('clock').textContent=String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0');$('recTxt').textContent=`Recording all ${st.rec.keys.length} sensors · ${st.rec.rows.length.toLocaleString()} rows · tap Stop when done`}
  else{$('clock').textContent='00:00';$('recTxt').textContent=st.elm?`Live. Recording saves every sensor the truck offers${st.sup?' ('+recKeys().length+')':''}, once a second, even ones not on screen.`:'Connect to the truck, then tap Start recording'}
 }
 $('recBtn').addEventListener('click',()=>st.rec?recStop():recStart());
+// Big status button on the dashboard: red = not connected, amber = connecting or waiting, blue = paused for a test, green = live data arriving.
+function liveState(){
+ if(!st.elm)return st.busy?['s-wait','Connecting…','Working on it. No need to tap again.']:['s-off','Not connected','Tap here to connect to the truck'];
+ if(st.demo)return ['s-ok','Demo truck','Pretend data, not the real truck'];
+ const last=Math.max(0,...Object.values(st.ts));const age=last?(Date.now()-last)/1000:null;
+ if(st.pause)return ['s-job','Connected · busy',(TT.running?'Reading trans temp':st.scanMsg||'Running a test or code scan')+'. Gauges resume in a few seconds.'];
+ if(age==null||age>6)return ['s-wait','Connected · waiting for data',age==null?'Starting live data…':'No new reading for '+Math.round(age)+' s'];
+ return ['s-ok','LIVE · reading the truck',(st.rec?'Recording · ':'')+'last reading '+(age<1.5?'just now':Math.round(age)+' s ago')];
+}
+function drawLive(){const b=$('liveBtn');if(!b)return;const [c,t,s]=liveState();if(!b.classList.contains(c)){b.className='livebtn '+c};$('liveTop').textContent=t;$('liveSub').textContent=s;b.setAttribute('aria-label',t+'. '+s);
+ const bb=$('bleBtn');bb.textContent=st.busy&&!st.elm?'Connecting…':st.elm&&!st.demo?'Connected ✓ (tap to reconnect)':'Bluetooth';bb.classList.toggle('conok',!!(st.elm&&!st.demo))}
+$('liveBtn').addEventListener('click',()=>{if(st.busy){toast('Still connecting. Give it a few seconds.');return}if(st.elm){toast(st.demo?'Demo truck is running.':'Already connected. Gauges are live.');return}connect(O.BLE)});
+setInterval(drawLive,500);
 $('markBtn').addEventListener('click',()=>{if(!st.rec){toast('Start recording to mark moments');return}const note=`Mark ${st.rec.marks.length+1}`;st.rec.marks.push({t:Date.now(),note});toast(note+' saved')});
 
 // ---------- dashboard ----------
@@ -499,7 +519,7 @@ function groups(){
  const keys=active();const g=[...new Set(O.PIDS.map(p=>p.group))];
  $('groups').innerHTML=keys.length?g.map(c=>{const l=O.PIDS.filter(p=>p.group===c&&keys.includes(p.key));return l.length?`<div class="grp"><h3>${c}</h3><div class="dense">${l.map(p=>`<div class="cell"><span class="lab">${p.label} <span class="kind k-${p.kind}" title="${esc(p.src)}">${p.kind}</span></span>${st.vals[p.key]==null&&st.elm?`<span class="num wait">waiting…</span><div class="mm">read in turn, every few seconds</div></div>`:`<span class="num">${fmt(p.key,st.vals[p.key])}</span><span class="u">${p.unit}</span><div class="mm">${mm(p.key)}${age(p.key)}</div></div>`}`).join('')}</div></div>`:''}).join(''):'<p class="empty">No sensors picked. Choose some under Sensors.</p>';
 }
-function ess(){$('ess').innerHTML=E.map(k=>{const p=K(k),h=st.hist[k]||[],on=isOn(k);return `<div class="cell${on?'':' off'}"><span class="lab">${p.label}</span><span class="num">${on?fmt(k,st.vals[k]):'–'}</span><span class="u">${p.unit}</span>${on?`<svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h),Math.max(...h))}"/></svg>`:'<div class="mm">Not picked in Sensors</div>'}</div>`}).join('')}
+function ess(){$('ess').innerHTML=E.map(k=>{const p=K(k),h=st.hist[k]||[],on=!st.sup||st.sup.has(p.pid);return `<div class="cell${on?'':' off'}"><span class="lab">${p.label}</span><span class="num">${on?fmt(k,st.vals[k]):'–'}</span><span class="u">${p.unit}</span>${on?`<svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h),Math.max(...h))}"/></svg>`:'<div class="mm">Truck does not report this</div>'}</div>`}).join('')}
 function mult(){const box=$('mult');const w=Math.max(200,(box.clientWidth||600)-140);const C=['var(--red)','var(--ink)'];
  box.innerHTML=LANES.map(([n,ks])=>{const use=ks.filter(isOn);const all=use.flatMap(k=>st.hist[k]||[]);const mn=Math.min(...all),mx=Math.max(...all);
   return `<div class="lane"><div class="k">${n}<b>${use.length?use.map(k=>fmt(k,st.vals[k])).join(' / '):'–'}</b></div>${use.length?`<svg viewBox="0 0 ${w} 56" preserveAspectRatio="none">${use.map((k,i)=>`<polyline fill="none" stroke="${C[i]}" stroke-width="2" points="${pts(st.hist[k]||[],w,56,mn,mx)}"/>`).join('')}</svg>`:'<span class="sub">Not picked or not offered by the truck</span>'}</div>`}).join('')}
