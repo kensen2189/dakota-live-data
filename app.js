@@ -1,5 +1,5 @@
 {
-const VER=32;
+const VER=33;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -205,8 +205,10 @@ function drawTS(){const b=$('tsBar');if(!b)return;const now=Date.now();let cls='
  else if(TS.last&&now<TS.hideAt){cls=TS.last.ok?'ok':'bad';txt=(TS.last.ok?'✓ Done: ':'✗ '+(TS.last.notRun?'Not run: ':'Problem: '))+TS.last.name+(TS.last.text?' · '+TS.last.text:'')+' ('+TS.last.secs+' s)'}
  b.className='tsbar '+cls;b.hidden=!cls;b.querySelector('span').textContent=txt}
 setInterval(drawTS,1000);
-function tracked(name,fn){return async(...args)=>{
- if(TS.active.some(x=>x.name===name)){toast(name+' is already running');return}
+// stop: for tests with a Stop/Cancel button. A second tap while the test runs must reach the test (Ken, Dec 15: the idle
+// profile's Stop only said "already running" and kept recording), so it calls stop() instead of refusing.
+function tracked(name,fn,stop){return async(...args)=>{
+ if(TS.active.some(x=>x.name===name)){if(stop&&stop()!==false){toast('Stopping '+name+'…');return}toast(name+' is already running');return}
  const run={name,t0:Date.now(),lines:[]};
  if(!st.elm){TS.last={name,ok:false,notRun:true,text:'not connected. Go to Connect first.',secs:0};TS.hideAt=Date.now()+15000;drawTS();return fn(...args)}
  TS.active.push(run);if(TS.active.length>1)toast(name+' will start when '+TS.active[0].name+' finishes');drawTS();
@@ -245,7 +247,7 @@ async function altTest(){
  tl(`Alternator test: idle ${f(res.idle)}, 2000 rpm ${f(res.high)}, idle+load ${f(res.load)}. ${verdict}`);
  const h=ls.get('dakAlt',[]);h.push({at:Date.now(),...res,verdict});ls.set('dakAlt',h.slice(-20));
 }
-$('altBtn').addEventListener('click',tracked('Alternator test',altTest));
+$('altBtn').addEventListener('click',tracked('Alternator test',altTest,()=>{if(!altRun)return false;altRun.cancel=true}));
 async function svcChecks(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
  if(!e.svc){toast('This needs the Maddox in Innova mode');return}
@@ -371,7 +373,7 @@ async function idleProfile(){
  if(st.rec)(st.rec.idle=st.rec.idle||[]).push({at:Date.now(),rpm:pts,volts});
  say(`<div class="res"><div>Median<br><b>${med} rpm</b></div><div>Lowest<br><b>${srt[0]} rpm</b></div><div>Dips<br><b>${dips.length}</b></div></div><div class="sub" style="margin-top:6px">${esc(text)}</div>`);
 }
-$('idleBtn').addEventListener('click',tracked('Idle profile',idleProfile));
+$('idleBtn').addEventListener('click',tracked('Idle profile',idleProfile,()=>{if(!idleRun)return false;idleRun.cancel=true;$('idleTxt').innerHTML='Stopping… finishing the last reading.'}));
 // Experimental, read-only: Chrysler KWP service 21, local ID 18 (transmission temp on 2006-era Dakota PCMs, per OBDb captures),
 // sent through the same single-read command. Counts only if the reply echoes 61 18.
 async function ttProbe(){
@@ -401,7 +403,7 @@ async function oemDisc(){
 }
 $('oemBtn').addEventListener('click',tracked('OEM items',oemDisc));
 
-$('sweepBtn').addEventListener('click',tracked('Sensor sweep',pidSweep));setTimeout(drawBatt,0);
+$('sweepBtn').addEventListener('click',tracked('Sensor sweep',pidSweep,()=>{if(!sweepRun)return false;sweepRun.cancel=true;tl('Sweep: stopped by a tap on Stop')}));setTimeout(drawBatt,0);
 // Recording profiles: fewer sensors = each one read more often. The Maddox streams about 3 readings a second in total,
 // so 6 sensors ≈ one reading each every 2 s, 37 sensors ≈ every 12 s. For faster RPM use the Idle profile test (about 10 a second).
 const PROFILES={
