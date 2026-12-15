@@ -419,6 +419,32 @@ class INN{
   const vals=[];for(const id of ids.slice(0,64)){try{const g=await this.cmdReady(0x62,[id&255,id>>8],10000);
    if(g.type===0xdd)vals.push({id,name:OEM_NAME(id),err:dongleErr(g.d),raw:g.d.map(hx).join(' ')});else vals.push(...this.oemVals(g.d).map(x=>({...x,raw:g.d.map(hx).join(' ')})))}catch(e){vals.push({id,name:OEM_NAME(id),err:e.message})}}
   return {ok:true,raw,ids,vals}}
+ // Transmission temperature, Maddox only (RS2's OEM item 0x042B). Proven on the truck Dec 15 2026 (trans temp lab, 19 of 25 tries):
+ // a short hello (47, 48) right before 61 2B 04 makes the next 62 return a value. Only the FIRST 62 after a hello answers;
+ // a 61/62 with no fresh hello always gets C2 02. A live stream between the hello and the 61 does not matter.
+ // Engine off returns the placeholder -191 (not a temperature). Value = 8-byte double; °F = raw/64 (provisional:
+ // it tracked ambient and warm-up on Dec 13 and rose 148→153 °F at idle on Dec 15). Read-only; ~7 s; the caller stops the stream first.
+ async transTemp(){
+  const t0=performance.now(),steps=[];
+  const step=async(label,c,data,ms)=>{const s=performance.now();try{const r=await this.cmd(c,data,ms);steps.push({label,ms:Math.round(performance.now()-s),reply:hx(r.type)+' '+r.d.map(hx).join(' ')});return r}
+   catch(e){steps.push({label,ms:Math.round(performance.now()-s),reply:null,err:e.message});throw e}};
+  const done=o=>({...o,steps,ms:Math.round(performance.now()-t0)});
+  try{
+   await step('47 hello',0x47,[],4000);
+   const h=await step('48 hello finish',0x48,[],12000);
+   if(!this.okStatus(h))return done({ok:false,err:'Hello refused: '+dongleErr(h.d)});
+   const r=await step('61 2B 04 trans temp item',0x61,[0x2b,0x04],10000);
+   if(r.type===0xdd)return done({ok:false,err:dongleErr(r.d)});
+   if(r.d.length<2||!(r.d[0]|r.d[1]))return done({ok:false,err:'Dongle says trans temp is not supported (00 00)'});
+   const g=await step('62 read',0x62,[r.d[0],r.d[1]],8000);
+   if(g.type===0xdd)return done({ok:false,err:g.d[0]===0xc2&&g.d[1]===0x02?'No vehicle data (C2 02)':dongleErr(g.d)});
+   const v=this.oemVals(g.d)[0];if(!v)return done({ok:false,err:'Reply too short'});
+   const raw=v.value,f=raw/64;
+   if(raw===-191)return done({ok:false,raw,err:'Placeholder -191 (the truck gives this with the engine off)'});
+   if(!isFinite(f)||f<-40||f>350)return done({ok:false,raw,err:'Out of range ('+f.toFixed(1)+' °F)'});
+   return done({ok:true,raw,f});
+  }catch(e){return done({ok:false,err:e.message})}
+ }
  // Streaming live data: up to 8 PIDs per list, the dongle cycles through them on its own.
  streamStart(pids,cb){this.starting=this._start(pids,cb).finally(()=>{this.starting=null});return this.starting}
  async _start(pids,cb){
