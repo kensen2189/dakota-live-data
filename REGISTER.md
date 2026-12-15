@@ -102,7 +102,7 @@ Wanted, but no sourced request exists yet: Desired idle RPM, Commanded vs actual
 | Brake life | 0x19 | 00 00 = N/A |
 | Oil life | 0x1D | 00 00 = N/A |
 | Oil level | 0x37 | 00 00 = N/A |
-| Transmission fluid temp | 0x2B | 25 00, then 62 refused (C2 02). RS2 shows N/A |
+| Transmission fluid temp | 0x2B | Dec 12: 25 00, then 62 refused (C2 02), RS2 shows N/A. Dec 15 (trans temp lab): WORKS when a short hello (AD 47, AD 48) comes right before 61 2B 04; only the first 62 after each hello answers. Engine off gives the placeholder -191. 8-byte double, °F = raw/64 (provisional; tracked ambient, warm-up and 148→153 °F at idle). On the main page since v34 |
 | Tire pressure | 0x2F | keep-alives, then 00 00 = N/A |
 | IDs 0x30–0x91 | – | C2 05, unsupported |
 
@@ -114,7 +114,7 @@ These were on the wish list. None is invented here: each needs a documented addr
 
 | Item | Why not |
 |---|---|
-| Transmission (545RFE) fluid temp, input/output speed, line pressure, gear, TCC slip, clutch volume indexes | Chrysler-specific data from the transmission side of the PCM. RS2 reports trans temp N/A, and its live list is only the standard PIDs. Needs a different adapter (Vgate iCar Pro or OBDLink) with AlfaOBD |
+| Transmission (545RFE) input/output speed, line pressure, gear, TCC slip, clutch volume indexes | Chrysler-specific data from the transmission side of the PCM. Trans temp itself now reads through the Maddox (see the service checks table). The rest needs a different adapter (Vgate iCar Pro or OBDLink) with AlfaOBD |
 | ABS configuration, TPMS pressures | No live-data path in RS2 for this truck, and no captured addresses |
 | Engine oil temp (PID 5C) | Not in the truck's supported list. The Tests tab sweep asks anyway |
 | Air flow (PID 10), EVAP pressure (PID 32) | Not on this truck (speed-density engine, PID 32 not listed) |

@@ -1,5 +1,5 @@
 {
-const VER=33;
+const VER=34;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -48,7 +48,7 @@ async function connect(T,opt={}){
   if(T===O.BLE&&!opt.brute&&!opt.elm){
    const inn=new O.INN(tr,log);inn.raw=$('rawChk').checked;
    try{const r=await inn.init();elm=inn;linked={tr,elm};st.cur_elm=elm;
-    st.tr=tr;st.elm=inn;st.sup=r.sup;st.demo=false;Object.assign(st.info,r.info);
+    st.tr=tr;st.elm=inn;st.sup=r.sup;st.connAt=Date.now();TT.fails=0;TT.msg='';st.demo=false;Object.assign(st.info,r.info);
     setConn('Connected · Innova mode',true);ls.set('dakInfo',st.info);
     alertDone(true,'Connected in Innova mode. Live data is running.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
     st.busy=false;route();
@@ -131,6 +131,58 @@ async function poll(){
 // One-off jobs run one at a time, and live data pauses while each runs.
 let jobQ=Promise.resolve();
 function job(fn,label){const run=async()=>{let done;st.pause=new Promise(r=>done=r);const t0=Date.now(),rec=st.rec;try{if(st.elm&&st.elm.streamStop)await st.elm.streamStop();return await fn()}finally{st.pause=null;done();const sec=(Date.now()-t0)/1000;if(rec&&rec===st.rec&&sec>=3){(rec.marks=rec.marks||[]).push({t:t0,note:`no live data for ${Math.round(sec)} s (${label||'test'})`,gap:1})}}};const p=jobQ.then(run,run);jobQ=p.catch(()=>{});return p}
+
+// ---------- trans temp (Maddox only) ----------
+// Proven Dec 15 2026 in the trans temp lab: a fresh short hello before each 61/62 read gives a value with the engine running.
+// Runs as a job, so live data pauses (~7 s) and resumes on its own. Only tries when the engine is running.
+const TT={f:null,at:0,raw:null,hist:[],fails:0,running:false,last:0,msg:'',on:ls.get('dakTTAuto',true),every:ls.get('dakTTEvery',60)};
+const ttOk=()=>st.elm&&st.elm.kind==='innova'&&st.elm.transTemp;
+function engineRunning(){const t=st.ts.rpm||0;if(Date.now()-t<15000)return st.vals.rpm>300?true:false;return null}
+async function ttRead(manual){
+ const e=st.elm;if(!ttOk()){if(manual)toast('Trans temp needs the Maddox (Innova mode)');return}
+ if(TT.running)return;TT.running=true;TT.last=Date.now();TT.msg='Reading trans temp…';ttDraw();
+ let res;
+ try{res=await job(async()=>{
+   let eng=engineRunning();
+   if(eng===null){try{eng=(await e.dongleRpm())>300}catch(x){try{eng=(await e.battV())>=13.4}catch(y){eng=null}}}
+   if(eng===false)return {ok:false,skip:true,err:'Engine is off. Trans temp only reads with the engine running.'};
+   return e.transTemp()},'trans temp')}
+ catch(x){res={ok:false,err:x.message}}
+ finally{TT.running=false}
+ if(st.elm!==e)return;
+ const raws=(res.steps||[]).map(s=>s.label.split(' ')[0]+':'+(s.reply||'none')).join(' | ');
+ if(!res.skip)reqLog({what:'Trans temp (Maddox OEM item 0x042B)',addr:'dongle',req:'47, 48, 61 2B 04, 62 [ref]',ok:!!res.ok,value:res.ok?+res.f.toFixed(1)+' °F':null,raw:raws+(res.raw!=null?' | double '+res.raw:''),err:res.ok?null:res.err,formula:'8-byte double / 64 = °F (provisional)'});
+ if(res.ok){TT.f=res.f;TT.raw=res.raw;TT.at=Date.now();TT.fails=0;TT.hist.push(res.f);if(TT.hist.length>120)TT.hist.shift();TT.msg='Read in '+(res.ms/1000).toFixed(1)+' s';
+  if(st.rec)(st.rec.tt=st.rec.tt||[]).push({t:TT.at,f:+res.f.toFixed(1),raw:res.raw});}
+ else{if(!res.skip)TT.fails++;TT.msg=res.err+(TT.fails>=3?' · Auto-read paused after 3 misses in a row; tap Read now to try again':'');
+  if(st.rec&&!res.skip)(st.rec.tt=st.rec.tt||[]).push({t:Date.now(),f:null,err:res.err});
+  if(!res.skip)log('Trans temp: '+res.err)}
+ if(manual&&!res.ok)toast(res.err);
+ ttDraw();
+}
+function ttDraw(){
+ const c=$('ttCard');if(!c)return;const show=ttOk()||TT.at;c.hidden=!show;if(!show)return;
+ $('ttNum').textContent=TT.f==null?'–':TT.f.toFixed(0);
+ const a=TT.at?Math.round((Date.now()-TT.at)/1000):null;
+ $('ttAge').textContent=TT.running?'reading…':a==null?'not read yet':a<90?a+' s ago':Math.round(a/60)+' min ago';
+ $('ttNum').classList.toggle('wait',a!=null&&a>TT.every*3);
+ const h=TT.hist;$('ttSpark').innerHTML=h.length>1?`<polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h)-1,Math.max(...h)+1)}"/>`:'';
+ const eng=engineRunning();
+ $('ttMsg').textContent=TT.msg||(eng===false?'Waiting for the engine to run.':'Maddox only. Each read pauses the other sensors for about 7 seconds. °F = raw/64 (provisional).');
+ $('ttNow').disabled=TT.running||!ttOk();
+}
+$('ttAuto').checked=TT.on;$('ttEvery').value=String(TT.every);
+$('ttAuto').addEventListener('change',e=>{TT.on=e.target.checked;ls.set('dakTTAuto',TT.on);if(TT.on)TT.fails=0;TT.msg='';ttDraw()});
+$('ttEvery').addEventListener('change',e=>{TT.every=+e.target.value||60;ls.set('dakTTEvery',TT.every)});
+$('ttNow').addEventListener('click',()=>{TT.fails=0;ttRead(true)});
+setInterval(()=>{
+ ttDraw();
+ if(!TT.on||!ttOk()||TT.running||st.pause||st.busy||st.scanning||!st.polling||TT.fails>=3)return;
+ if(!st.connAt||Date.now()-st.connAt<20000)return; // let the startup code/monitor reads finish first
+ if(Date.now()-TT.last<TT.every*1000)return;
+ if(engineRunning()===false)return;
+ ttRead(false);
+},1000);
 
 // ---------- recording ----------
 let wake=null;
@@ -410,7 +462,7 @@ const PROFILES={
  all:{name:'Comprehensive (every sensor)',keys:null},
  idle:{name:'Rough idle',keys:['rpm','map','adv','tps','stft1','stft2'],tip:'Warm, in Park. Also run the Idle profile test for fast RPM.'},
  fuel:{name:'Fuel system',keys:['stft1','stft2','ltft1','ltft2','o2b1','o2b2','o2b1s2','o2b2s2']},
- trans:{name:'Transmission (what the Maddox can read)',keys:['spd','rpm','load','tps','ect','aload'],tip:'No transmission sensors come through the Maddox; this records the engine side of shifts.'},
+ trans:{name:'Transmission',keys:['spd','rpm','load','tps','ect','aload'],tip:'Trans temp is read on its own card about once a minute (Maddox only) and saved with the recording. The other transmission sensors do not come through the Maddox.'},
  cold:{name:'Cold start',keys:['rpm','ect','iat','volt','fss','stft1','stft2','run']},
  elec:{name:'Electrical',keys:['volt','rpm','load','ect']},
  hwy:{name:'Highway economy',keys:['spd','rpm','load','map','iat','tps','stft1','ltft1']}
@@ -566,6 +618,7 @@ function csv(l){
  const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
  const marks=[...(l.marks||[])].sort((a,b)=>a.t-b.t);
  const rows=l.rows.map(r=>{const m=marks.length&&marks[0].t<=r[0]?marks.shift().note:'';return [loc(r[0]),new Date(r[0]).toISOString(),((r[0]-l.start)/1000).toFixed(1),...r.slice(1).map((v,i)=>v==null?'':typeof v==='number'?v.toFixed(Math.max(K(l.keys[i]).dp??0,1)):v),m]});
+ if(l.tt&&l.tt.length){head.push('Trans temp (°F, Maddox OEM item 0x042B, raw/64, provisional; one read every 30 s to 2 min)');const q2=l.tt.filter(x=>x.f!=null).sort((a,b)=>a.t-b.t);let j=0;rows.forEach((r,i)=>{const t=l.rows[i][0];let v='';while(j<q2.length&&q2[j].t<=t){v=q2[j].f.toFixed(1);j++}r.push(v)})}
  head.push('odometer (mi)');rows.forEach((r,i)=>r.push(i===0&&l.odo?l.odo:''));
  const pre=summary(l,true).split('\n').map(x=>'# '+x).join('\n');
  return pre+'\n# ---- recorded data below ----\n'+[head,...rows].map(r=>r.map(x=>q(String(x))).join(',')).join('\n');
@@ -582,6 +635,7 @@ function json(l){
   rows:l.rows.map(r=>{const o={t:loc(r[0]),s:+((r[0]-l.start)/1000).toFixed(1)};r.slice(1).forEach((v,i)=>{if(v!=null)o[l.keys[i]]=v});return o}),
   samples_note:'samples = every single reading with its exact time: [milliseconds after start, sensor key, value]. RPM here is PID 0C from the engine computer.',samples:l.samples||null,
   marks:marks.map(m=>({t:loc(m.t),s:+((m.t-l.start)/1000).toFixed(1),note:m.note})),
+  trans_temp_note:l.tt?'Maddox OEM item 0x042B read with a fresh hello each time; f = raw/64 °F (provisional); f null = the read failed (see err)':undefined,trans_temp:l.tt?l.tt.map(x=>({t:loc(x.t),s:+((x.t-l.start)/1000).toFixed(1),f:x.f,raw:x.raw??null,err:x.err||null})):null,
   codes:l.codes||null,monitors:l.mon||null,info:l.info||null,
   tests:l.tests||null,requests:l.reqs||null,idle_profiles:l.idle||null,health:l.health||null,page_version:l.ver||null,adapter_firmware:l.fw||null,report:summary(l,true),connection_log:l.clog||null,raw_frames:l.trace||null},null,1);
 }
@@ -605,6 +659,7 @@ function summary(l,full){
   lines.push(pad('Sensor',36)+pad('min',10)+pad('avg',10)+pad('max',10)+pad('readings',10)+'every');
   l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);lines.push(pad(p.label,36)+(s.length?[...new Set(s)].join(', '):'no readings'));return}
    const d=p.dp??1;lines.push(pad(p.label+(p.unit?' '+p.unit:''),36)+pad(Math.min(...v).toFixed(d),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(d),10)+pad(Math.max(...v).toFixed(d),10)+pad(v.length,10)+(v.length>1?Math.round(((l.end||Date.now())-l.start)/1000/v.length)+' s':'–'))});
+  if(l.tt&&l.tt.length){const v=l.tt.filter(x=>x.f!=null).map(x=>x.f);lines.push(pad('Trans temp °F (Maddox, raw/64, provisional)',36)+(v.length?pad(Math.min(...v).toFixed(1),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(1),10)+pad(Math.max(...v).toFixed(1),10)+pad(v.length,10)+(l.tt.length-v.length?(l.tt.length-v.length)+' failed reads':''):'no readings ('+l.tt.length+' failed reads)'))}
   if(l.marks&&l.marks.length){lines.push('');lines.push('Marks and gaps: '+l.marks.slice().sort((a,b)=>a.t-b.t).map(m=>`${loc(m.t).slice(11)} ${m.note}`).join('; '))}}
  else{lines.push('Live readings right now'+(st.demo?' · DEMO DATA':''));lines.push('');active().forEach(k=>lines.push(pad(K(k).label,30)+fmt(k,st.vals[k])+' '+K(k).unit))}
  const c=l?l.codes:st.codes,m=l?l.mon:st.mon; // a saved recording only ever shows what was true when it was recorded
