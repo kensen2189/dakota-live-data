@@ -1,4 +1,4 @@
-// Main page trans temp card (v34) against fake_inn.js: auto-read with the engine running, the value, live data resuming,
+// Main page trans temp card (v34; full hello since v35) against fake_inn.js: auto-read with the engine running, the value, live data resuming,
 // engine off = no read, the CSV/JSON columns, and only allowlisted frames sent. About 2 minutes.
 const {chromium}=require(require('child_process').execSync('npm root -g').toString().trim()+'/playwright');
 (async()=>{const b=await chromium.launch({executablePath:process.env.CHROME||undefined});
@@ -17,10 +17,10 @@ await p.click('#recBtn');
 for(let i=0;i<400;i++){await p.waitForTimeout(1000);if((await p.textContent('#ttNum'))!=='–')break}
 console.log('MSG',await p.textContent('#ttMsg'),await p.textContent('#ttAge'));const n1=await p.textContent('#ttNum');ok(n1==='150','first auto read shows 150 °F (got '+n1+')');
 const w=await p.evaluate(()=>window.__writes.slice());
-const i61=w.findIndex(x=>x.startsWith('ad 61 02 2b 04'));ok(i61>1&&w[i61-1].startsWith('ad 48')&&w[i61-2].startsWith('ad 47'),'61 2B 04 comes right after a short hello (47, 48)');
+const i61=w.findIndex(x=>x.startsWith('ad 61 02 2b 04'));ok(i61>4&&['ad e1','ad 47','ad 48','ad 40','ad 41'].every((h,k)=>w[i61-5+k].startsWith(h)),'61 2B 04 comes right after the full hello (E1 47 48 40 41)');
 const after=w.slice(i61);ok(after.some(x=>x.startsWith('ad 46 01 01')),'live stream restarts after the read');
-await p.waitForTimeout(35000);
-const reads=await p.evaluate(()=>window.__writes.filter(x=>x.startsWith('ad 62')).length);ok(reads>=2,'auto-read repeats on the 30 s timer ('+reads+' reads)');
+// v35: the first read happens before the connect-time code scan, so the next timed read can wait for the scan to finish.
+let reads=0;for(let i=0;i<300&&reads<2;i++){{await p.waitForTimeout(1000);reads=await p.evaluate(()=>window.__writes.filter(x=>x.startsWith('ad 62')).length)}}ok(reads>=2,'auto-read repeats on the 30 s timer ('+reads+' reads)');
 // engine off: no more reads
 await p.evaluate(()=>{window.__rpm0=true});await p.waitForTimeout(3000);const r0=await p.evaluate(()=>window.__writes.filter(x=>x.startsWith('ad 62')).length);
 await p.waitForTimeout(34000);const r1=await p.evaluate(()=>window.__writes.filter(x=>x.startsWith('ad 62')).length);ok(r1===r0,'no reads while RPM is 0');

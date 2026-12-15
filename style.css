@@ -141,3 +141,24 @@ textarea{resize:vertical}
 .ttc svg{width:100%;height:36px}.ttctl{display:flex;flex-direction:column;gap:6px;max-width:300px}
 @media(max-width:640px){.ttc{grid-template-columns:1fr 1fr}.ttctl{grid-column:1/-1;max-width:none}}
 .ttctl label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.ttctl input[type=checkbox]{width:22px;height:22px;min-height:0;padding:0;margin:0;flex:none}.ttctl select{width:auto}
+
+/* v35: big connection status button and phone cleanup */
+.livebtn{display:flex;align-items:center;gap:14px;width:100%;min-height:72px;margin:0 0 14px;padding:10px 18px;border-radius:16px;border:0;color:#fff;text-align:left;cursor:pointer}
+.livebtn i{width:22px;height:22px;border-radius:50%;background:#fff;flex:none;box-shadow:0 0 0 5px #fff4}
+.livebtn span{display:flex;flex-direction:column;min-width:0}
+.livebtn b{font:700 26px/1.1 "Barlow Condensed",sans-serif;letter-spacing:.3px}
+.livebtn small{font:500 15px/1.3 Barlow,sans-serif;opacity:.92}
+.livebtn.s-off{background:#c8202e}
+.livebtn.s-wait{background:#b86e00}.livebtn.s-wait i{animation:blink 1s infinite}
+.livebtn.s-job{background:#1f5fa8}.livebtn.s-job i{animation:blink 1s infinite}
+.livebtn.s-ok{background:#1e8a50}.livebtn.s-ok i{animation:beat 1.6s infinite}
+@keyframes blink{50%{opacity:.25}}
+@keyframes beat{50%{box-shadow:0 0 0 10px #fff0}}
+.recbtn.on{background:#1e8a50;border-color:#bfe8cf}
+button.conok{background:#1e8a50;border-color:#1e8a50;color:#fff}
+body.phone #dash.on{display:flex;flex-direction:column}
+body.phone #liveBtn{order:0}body.phone #ttCard{order:1}body.phone #dash .p-only{order:2;margin-bottom:14px}
+body.phone #dash .rec{order:3}body.phone #saved{order:4}body.phone #alert{order:5}
+body.phone .ttc{border:2px solid var(--red)}
+body.phone .ttc .num{font-size:64px;line-height:1}
+body.phone .ttc .lab{font-size:16px;font-weight:600;color:var(--ink)}

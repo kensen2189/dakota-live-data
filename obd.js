@@ -420,24 +420,30 @@ class INN{
    if(g.type===0xdd)vals.push({id,name:OEM_NAME(id),err:dongleErr(g.d),raw:g.d.map(hx).join(' ')});else vals.push(...this.oemVals(g.d).map(x=>({...x,raw:g.d.map(hx).join(' ')})))}catch(e){vals.push({id,name:OEM_NAME(id),err:e.message})}}
   return {ok:true,raw,ids,vals}}
  // Transmission temperature, Maddox only (RS2's OEM item 0x042B). Proven on the truck Dec 15 2026 (trans temp lab, 19 of 25 tries):
- // a short hello (47, 48) right before 61 2B 04 makes the next 62 return a value. Only the FIRST 62 after a hello answers;
+ // a hello right before 61 2B 04 makes the next 62 return a value. Since v35 it is the FULL hello (E1 47 48 40 41): on the 3:23 PM
+ // run, connected mid-drive, the short hello (47, 48) failed and every full hello worked. Only the FIRST 62 after a hello answers;
  // a 61/62 with no fresh hello always gets C2 02. A live stream between the hello and the 61 does not matter.
  // Engine off returns the placeholder -191 (not a temperature). Value = 8-byte double; °F = raw/64 (provisional:
  // it tracked ambient and warm-up on Dec 13 and rose 148→153 °F at idle on Dec 15). Read-only; ~7 s; the caller stops the stream first.
- async transTemp(){
+ async transTemp(full=true){
   const t0=performance.now(),steps=[];
   const step=async(label,c,data,ms)=>{const s=performance.now();try{const r=await this.cmd(c,data,ms);steps.push({label,ms:Math.round(performance.now()-s),reply:hx(r.type)+' '+r.d.map(hx).join(' ')});return r}
    catch(e){steps.push({label,ms:Math.round(performance.now()-s),reply:null,err:e.message});throw e}};
   const done=o=>({...o,steps,ms:Math.round(performance.now()-t0)});
   try{
+   // full (default): the same hello the page does when it connects (E1, 47, 48, 40, 41). Dec 15 3:23 PM lab run, engine running,
+   // connected mid-drive: the short hello (47, 48) got the 61 reference but C2 02 on every 62; every full hello gave a value.
+   if(full)await step('E1 versions',0xe1,[],5000);
    await step('47 hello',0x47,[],4000);
    const h=await step('48 hello finish',0x48,[],12000);
    if(!this.okStatus(h))return done({ok:false,err:'Hello refused: '+dongleErr(h.d)});
-   const r=await step('61 2B 04 trans temp item',0x61,[0x2b,0x04],10000);
-   if(r.type===0xdd)return done({ok:false,err:dongleErr(r.d)});
+   if(full){await step('40 VIN',0x40,[],6000);await step('41 PID list',0x41,[],8000)}
+   // Like the trans temp lab and RS2: on C2 06 (process not ready) wait 1 s and ask again, up to 3 tries.
+   let r;for(let t=0;t<3;t++){if(t)await sleep(1000);r=await step('61 2B 04 trans temp item',0x61,[0x2b,0x04],20000);if(!(r.type===0xdd&&r.d[0]===0xc2&&r.d[1]===0x06))break}
+   if(r.type===0xdd)return done({ok:false,notReady:r.d[0]===0xc2&&r.d[1]===0x06,err:dongleErr(r.d)});
    if(r.d.length<2||!(r.d[0]|r.d[1]))return done({ok:false,err:'Dongle says trans temp is not supported (00 00)'});
    const g=await step('62 read',0x62,[r.d[0],r.d[1]],8000);
-   if(g.type===0xdd)return done({ok:false,err:g.d[0]===0xc2&&g.d[1]===0x02?'No vehicle data (C2 02)':dongleErr(g.d)});
+   if(g.type===0xdd)return done({ok:false,noData:g.d[0]===0xc2&&g.d[1]===0x02,err:g.d[0]===0xc2&&g.d[1]===0x02?'No vehicle data (C2 02)':dongleErr(g.d)});
    const v=this.oemVals(g.d)[0];if(!v)return done({ok:false,err:'Reply too short'});
    const raw=v.value,f=raw/64;
    if(raw===-191)return done({ok:false,raw,err:'Placeholder -191 (the truck gives this with the engine off)'});
@@ -456,7 +462,10 @@ class INN{
   await this.cmd(0x46,[0x01],4000,0x47);this.streaming=true;
  }
  async streamStop(){if(this.starting){try{await this.starting}catch(e){}}return this._stop()}
- async _stop(){if(!this.streaming)return;this.streaming=false;const mine=this.onStream;try{await this.cmd(0x46,[0x00],4000,0x47)}catch(e){}if(this.onStream===mine)this.onStream=null;try{await this.cmd(0x43,[],4000)}catch(e){}}
+ // Two callers can stop at once (the live loop between sensor groups, and a job taking over). The second one waits for the
+ // first stop to finish, so a job never starts talking to the dongle while 46 00 / 43 are still in flight.
+ async _stop(){if(this.stopping)return this.stopping;if(!this.streaming)return;this.streaming=false;const mine=this.onStream;
+  this.stopping=(async()=>{try{await this.cmd(0x46,[0x00],4000,0x47)}catch(e){}if(this.onStream===mine)this.onStream=null;try{await this.cmd(0x43,[],4000)}catch(e){}})().finally(()=>{this.stopping=null});return this.stopping}
  // Module scan, the same requests RepairSolutions2 makes for an all-systems scan.
  async fn(sub,args,ms){const body=[0x04,0,0,0,sub===0x64?0x64:0x65,0,0,0,...args];return this.cmd(0x80,body,ms)}
  async modules(){
