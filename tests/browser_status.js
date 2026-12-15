@@ -22,5 +22,11 @@ await p.evaluate(()=>{window.__fk={}});
 await p.click('#ttBtn');await p.waitForFunction(()=>!/Testing/.test(document.getElementById('tsBar').textContent)&&!document.getElementById('tsBar').hidden,null,{timeout:60000});
 t=await bar();ok(/bad/.test(t)&&/Problem: Trans temp probe/.test(t),'failed probe shown red: '+t);
 await p.screenshot({path:'/tmp/ts_bad.png'});
+// Stop really stops the idle profile (Ken, Dec 15: Stop only said "already running" and kept recording)
+await p.evaluate(()=>{window.__idleSecs=120;window.__rpmv=850});await p.click('#idleBtn');await p.waitForTimeout(4000);
+ok((await p.textContent('#idleBtn'))==='Stop','idle profile running, button says Stop');
+await p.click('#idleBtn');await p.waitForFunction(()=>document.getElementById('idleBtn').textContent==='Start idle profile',null,{timeout:5000}).catch(()=>{});
+ok((await p.textContent('#idleBtn'))==='Start idle profile','Stop ended the idle profile within 5 s: '+await p.textContent('#idleTxt'));
+await p.waitForTimeout(500);t=await bar();ok(!/Testing: Idle profile/.test(t),'status bar no longer says idle profile running: '+t);
 ok(!errs.length,'no page errors '+errs.join(' | '));
 console.log(fail.length?'FAILED '+fail.length:'ALL PASSED');await b.close();srv.close()})();
