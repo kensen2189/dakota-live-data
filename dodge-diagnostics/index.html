@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Dodge Diagnostics</title>
+<meta name="claude:search" content="A read-only car diagnostics tool for a 2014 Dodge Journey 3.6L. Connects to a Bluetooth OBD2 scanner, reads codes, live data, per-cylinder misfire counts, oil pressure and transmission temperature, and ranks what to check next. Blue header with a drawing of the V6. Includes a demo with simulated faults.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a5f98">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg">
+<style>
+:root{color-scheme:light dark;--blue:#0a5f98;--bg:light-dark(#fff,#15181b);--ink:light-dark(#14191d,#eef1f3);--soft:light-dark(#54616b,#a4b0b9);--line:light-dark(#d9dfe3,#30373d);--card:light-dark(#f3f5f6,#1e2327);--act:light-dark(#0a5f98,#63b8ee);--actink:light-dark(#fff,#0c1a24);
+ --bad:light-dark(#c22a17,#ff8573);--watch:light-dark(#9a5200,#ffb454);--good:light-dark(#3c7414,#9bd65a);--info:light-dark(#54616b,#a4b0b9);--num:"Roboto Condensed","sans-serif-condensed","Avenir Next Condensed","Arial Narrow",sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Roboto,"Segoe UI",sans-serif;overflow-x:clip;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+.wrap{max-width:1000px;margin:0 auto;padding:0 16px}h1,h2,h3,p{margin:0}h2{font-size:22px;line-height:1.2;margin:28px 0 10px}h3{font-size:17px;line-height:1.3}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;min-height:44px;border:0;border-radius:10px;padding:8px 16px;background:var(--card);font-weight:600}
+button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--act);outline-offset:2px}button:disabled{opacity:.45;cursor:default}
+.go{background:var(--act);color:var(--actink)}.ghost{background:none;box-shadow:inset 0 0 0 1px var(--line)}.stop{background:var(--bad);color:light-dark(#fff,#2a0a05)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.sp{justify-content:space-between}.soft{color:var(--soft)}.small{font-size:14px}.num{font-family:var(--num);font-variant-numeric:tabular-nums}
+#hero{background:var(--blue);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 0 0}#hero button:focus-visible{outline-color:#fff}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:48px}.brand{font:700 21px/1 var(--num);letter-spacing:.2px}
+.pill{background:rgba(255,255,255,.16);color:#fff;border-radius:22px;font-size:14px;white-space:nowrap}.pill.on{background:#fff;color:#0a4a77}.pill.demo{background:#ffc24a;color:#2b1a00}
+.hero{display:grid;gap:6px 32px;padding:8px 0 20px}.hero h1{font:700 32px/1.08 var(--num)}.hero p{color:#dcecf7;margin-top:6px}.hero .row{margin-top:14px}.hero .go{background:#fff;color:#0a4a77}.hero .ghost{color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.7)}
+.hero svg{width:100%;max-width:440px;height:auto;display:block;margin:4px auto 0}.hero svg text{fill:#fff;font-family:var(--num)}
+.strip{display:flex;gap:22px;overflow-x:auto;padding:0 0 12px;scrollbar-width:none}.strip div{flex:none}.strip b{font:700 26px/1.1 var(--num);display:block}.strip span{font-size:13px;color:#dcecf7}
+@media(min-width:760px){.hero{grid-template-columns:1fr 440px;align-items:center}.hero h1{font-size:44px}body{padding-bottom:40px}}
+.find{border-top:1px solid var(--line);padding:16px 0}.find:first-of-type{border-top:0;padding-top:4px}.find .head{display:flex;gap:10px;align-items:baseline}.tag{flex:none;font:700 14px/1.4 var(--num);width:52px}.bad .tag,.t-bad{color:var(--bad)}.watch .tag,.t-watch{color:var(--watch)}.good .tag,.t-good{color:var(--good)}.info .tag{color:var(--info)}
+.find .in{margin-left:62px;max-width:66ch}.find ul,.find ol{margin:8px 0 0;padding-left:20px}.find li{margin:4px 0}.find .why{color:var(--soft)}.warn{margin-top:10px;padding:10px 12px;background:light-dark(#fdeae6,#3a1c17);border-radius:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{border-radius:22px;font-weight:500;font-size:15px;padding:6px 14px}.chips button[aria-pressed=true]{background:var(--act);color:var(--actink)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:10px}.tile{background:var(--card);border-radius:10px;padding:10px 12px;text-align:left;font-weight:400;display:block;width:100%;position:relative}
+.tile .l{font-size:13px;color:var(--soft);line-height:1.25;min-height:32px;display:block}.tile .v{font:700 30px/1.05 var(--num);font-variant-numeric:tabular-nums}.tile .u{font-size:14px;color:var(--soft);margin-left:3px}.tile canvas{width:100%;height:28px;display:block;margin-top:4px}.tile.old .v{opacity:.4}.tile[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--act)}
+.big{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.big .tile .v{font-size:52px}.big .tile canvas{height:54px}@media(min-width:760px){.big{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}.item p{color:var(--soft);font-size:15px;max-width:60ch}.item .small{color:var(--soft)}
+table{width:100%;border-collapse:collapse;font-size:15px}th{text-align:left;font-weight:600;color:var(--soft);font-size:13px}td,th{padding:7px 8px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}td.num{white-space:nowrap}
+#nav{position:fixed;inset:auto 0 0;display:flex;background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}#nav button{flex:1;background:none;border-radius:0;font-size:13px;padding:7px 2px;color:var(--soft);min-height:58px}#nav svg{display:block;margin:0 auto 2px;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#nav [aria-current]{color:var(--act)}
+@media(min-width:760px){#nav{position:sticky;top:0;inset:auto;order:-1;justify-content:center;border-bottom:1px solid var(--line);border-top:0}#nav button{flex:0 1 130px}body{display:flex;flex-direction:column}#hero{order:-2}main{width:100%}}
+dialog{border:0;border-radius:16px 16px 0 0;padding:0;width:100%;max-width:620px;margin:auto auto 0;max-height:92dvh;background:var(--bg);color:var(--ink)}dialog::backdrop{background:rgba(0,0,0,.55)}@media(min-width:760px){dialog{margin:auto;border-radius:16px}}
+#sheetBody{padding:20px 18px calc(20px + env(safe-area-inset-bottom))}#sheetBody h2{margin:0 0 8px}.steps{list-style:none;padding:0;margin:12px 0}.steps li{padding:5px 0 5px 28px;position:relative}.steps li::before{content:"";position:absolute;left:3px;top:11px;width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--line)}.steps .run::before{box-shadow:inset 0 0 0 2px var(--act);animation:p 1s infinite alternate}.steps .ok::before{background:var(--good);box-shadow:none}.steps .no::before{background:var(--watch);box-shadow:none}@keyframes p{to{opacity:.25}}
+.cue{font:700 25px/1.2 var(--num);margin:12px 0;min-height:30px}progress{width:100%;height:10px;accent-color:var(--act)}
+#toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw;z-index:9}#toast.on{opacity:1}
+textarea,input[type=text],select{width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}label{display:block;font-weight:600;margin:14px 0 6px}label.ck{display:flex;gap:10px;font-weight:500;align-items:center}label.ck input{width:22px;height:22px;accent-color:var(--act)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:var(--card);padding:12px;border-radius:10px;max-height:340px;overflow:auto}.plot canvas{width:100%;height:120px;display:block}.plot{margin:12px 0}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}a{color:var(--act)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head><body>
+<header id="hero"><div class="wrap">
+ <div class="top"><b class="brand">Dodge Diagnostics</b><button id="conn" class="pill" type="button">Not connected</button></div>
+ <div id="heroBody"></div>
+</div></header>
+<main class="wrap">
+ <section id="v-home"></section><section id="v-live" hidden></section><section id="v-tests" hidden></section><section id="v-logs" hidden></section><section id="v-more" hidden></section>
+</main>
+<nav id="nav" aria-label="Main"></nav>
+<dialog id="sheet"><div id="sheetBody"></div></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+// Dodge Diagnostics: adapters and protocols. No page code here.
+// Every byte that leaves the page goes through one of two guards: elmAllowed() or innAllowed(). Read-only by design.
+(function(){
+const DD=globalThis.DD=globalThis.DD||{};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const hex=(n,b=1)=>n.toString(16).toUpperCase().padStart(b*2,'0');
+const hexs=b=>Array.from(b,x=>hex(x)).join(' ');
+const enc=new TextEncoder(),dec=new TextDecoder();
+const now=()=>performance.now();
+
+// ---------- guards ----------
+const AT_OK=/^(ATI|AT@1|ATD|ATRV|ATDPN|ATE0|ATL0|ATS0|ATH[01]|ATAT[12]|ATSP[06]|ATCAF1|ATSH7E0|ATSH7DF|STI)$/;
+const OBD_OK=/^(01([0-9A-F]{2}){1,6}|02[0-9A-F]{2}00|03|07|0A|06[0-9A-F]{2}|090[0-9A])$/;
+// Services 21 and 22 pass only when the exact request is in the reviewed register (data.js).
+function elmAllowed(cmd){return AT_OK.test(cmd)||OBD_OK.test(cmd)||(DD.ENH||[]).some(e=>e.req===cmd)}
+const INN_OK={
+ 0xe1:d=>!d.length,0x47:d=>!d.length,0x48:d=>!d.length,0x40:d=>!d.length,0x41:d=>!d.length,0x43:d=>!d.length,0x45:d=>!d.length,
+ 0x42:d=>d[1]===0&&d[2]===1&&((d[0]===0x32&&d.length===4)||(d[0]===0x64&&d.length>=4&&d.length<=11)),
+ 0x46:d=>d.length===1&&d[0]<=1,
+ 0x3c:d=>d.length===1&&(d[0]===1||d[0]===2),
+ 0x61:d=>d.length===2&&d[1]===4&&(DD.SERVICE||[]).some(s=>s.id===d[0]),
+ 0x62:d=>d.length===2,
+ 0x80:d=>{const s=d.join(',');return s==='4,0,0,0,100,0,0,0,0,1,0,0,0,0,0,0'||s==='4,0,0,0,101,0,0,0,4,0,3,0'||(d.length===15&&s.startsWith('4,0,0,0,101,0,0,0,4,0,5,'))}
+};
+function innAllowed(c,d){return d.every(x=>Number.isInteger(x)&&x>=0&&x<=255)&&!!INN_OK[c]&&INN_OK[c](d)}
+
+// ---------- Bluetooth LE ----------
+const SERVICES=[0xfff0,0xffe0,0x18f0,0xffb0,0xae30,0xfee7,'e7810a71-73ae-499d-8c15-faa9aef0c3f2','49535343-fe7d-4ae5-8fa9-9fafd205e455','6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
+class BLE{
+ static ok(){return !!(globalThis.navigator&&navigator.bluetooth)}
+ async open(log){
+  this.log=log;
+  this.dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
+  this.name=this.dev.name||'unnamed adapter';log('Picked '+this.name);
+  this.dev.addEventListener('gattserverdisconnected',()=>{if(!this.closing&&!this.relinking&&this.onDrop)this.onDrop()});
+  await this.link();
+ }
+ async link(){
+  const g=await this.dev.gatt.connect();this.rx=this.tx=null;
+  for(const s of await g.getPrimaryServices()){
+   let rx=null,tx=null;
+   for(const c of await s.getCharacteristics()){const p=c.properties;
+    if(!rx&&(p.notify||p.indicate))rx=c;if(!tx&&(p.write||p.writeWithoutResponse))tx=c}
+   if(rx&&tx){this.rx=rx;this.tx=tx;this.log('Data channel: service '+s.uuid.slice(4,8));break}
+  }
+  if(!this.rx)throw new Error('Connected, but this device has no scanner data channel. Did you pick the right one?');
+  await this.rx.startNotifications();
+  this.rx.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;if(this.onData)this.onData(new Uint8Array(v.buffer,v.byteOffset,v.byteLength))});
+  if(!this.mode)this.mode=this.tx.properties.write?'resp':'fast';
+  await sleep(300);
+ }
+ async relink(){this.relinking=true;try{try{this.dev.gatt.disconnect()}catch(e){}await sleep(400);await this.link()}finally{this.relinking=false}}
+ modes(){const p=this.tx.properties;return [p.write&&'resp',p.writeWithoutResponse&&'fast'].filter(Boolean)}
+ async write(b){for(let i=0;i<b.length;i+=20){const c=b.slice(i,i+20);
+  const w=this.mode==='fast'&&this.tx.writeValueWithoutResponse?this.tx.writeValueWithoutResponse(c):this.tx.writeValueWithResponse?this.tx.writeValueWithResponse(c):this.tx.writeValue(c);
+  await Promise.race([w,sleep(2500).then(()=>{throw new Error('Bluetooth write timed out')})])}}
+ async close(){this.closing=true;try{this.dev.gatt.disconnect()}catch(e){}}
+}
+
+// ---------- reply parsing ----------
+// Turns adapter text into messages: [{id:'7E8'|null, bytes:[...]}]. Handles headers on or off, single and multi-frame,
+// several modules answering at once, and frame padding (replies are cut at their declared length).
+function parseReply(lines,headers){
+ const L=lines.map(l=>l.replace(/\s/g,'').toUpperCase()).filter(Boolean),out=[];
+ const B=s=>(s.match(/../g)||[]).map(x=>parseInt(x,16));
+ if(headers){
+  const open={};
+  for(const l of L){
+   const m=l.match(/^(7[0-9A-F]{2})((?:[0-9A-F]{2}){1,8})$/);if(!m)continue;
+   const id=m[1],b=B(m[2]),t=b[0]>>4;
+   if(t===0){const n=b[0]&15;if(n&&b.length>n)out.push({id,bytes:b.slice(1,1+n)})}
+   else if(t===1){open[id]={n:(b[0]&15)<<8|b[1],d:b.slice(2),next:1}}
+   else if(t===2&&open[id]){const o=open[id];if((b[0]&15)!==o.next){o.bad=true}o.next=(o.next+1)&15;o.d.push(...b.slice(1));
+    if(o.d.length>=o.n){if(!o.bad)out.push({id,bytes:o.d.slice(0,o.n)});delete open[id]}}
+  }
+  return out;
+ }
+ const len=L.find(l=>/^[0-9A-F]{3}$/.test(l));
+ if(len){const n=parseInt(len,16),d=[];let next=0,bad=false;
+  for(const l of L){const m=l.match(/^([0-9A-F]):((?:[0-9A-F]{2})+)$/);if(!m)continue;if(parseInt(m[1],16)!==next)bad=true;next=(next+1)&15;d.push(...B(m[2]))}
+  if(!bad&&d.length>=n)out.push({id:null,bytes:d.slice(0,n)});return out}
+ for(const l of L)if(/^([0-9A-F]{2})+$/.test(l))out.push({id:null,bytes:B(l)});
+ return out;
+}
+const NRC={0x10:'general reject',0x11:'service not supported',0x12:'not supported',0x13:'wrong length',0x22:'conditions not right',0x31:'not available on this module',0x33:'locked',0x78:'still working'};
+const codeText=(a,b)=>'PCBU'[a>>6]+((a>>4)&3)+(a&15).toString(16).toUpperCase()+hex(b);
+// Mode 03/07/0A on CAN: service byte, count, then two bytes per code.
+function parseCodes(msgs,svc){const out=[];for(const m of msgs){if(m.bytes[0]!==svc+0x40)continue;const d=m.bytes.slice(2,2+m.bytes[1]*2);
+  for(let i=0;i+1<d.length;i+=2)if(d[i]||d[i+1])out.push({code:codeText(d[i],d[i+1]),from:m.id})}return out}
+// Several mode 01 PIDs in one reply: 41, then pid + data, repeated.
+function parsePids(bytes,LEN){const out={};if(bytes[0]!==0x41)return out;let i=1;while(i<bytes.length){const p=hex(bytes[i]),n=LEN[p];if(!n||i+1+n>bytes.length)break;out[p]=bytes.slice(i+1,i+1+n);i+=1+n}return out}
+function parseMonitors(d){if(!d||d.length<4)return null;const [A,B,C,D]=d,list=[];
+ const add=(name,has,left)=>{if(has)list.push({name,ready:!left})};
+ [['Misfire',0],['Fuel system',1],['Components',2]].forEach(([n,b])=>add(n,B&1<<b,B&1<<(b+4)));
+ if(!(B&8))[['Catalyst',0],['Heated catalyst',1],['EVAP',2],['Secondary air',3],['O2 sensors',5],['O2 heaters',6],['EGR / VVT',7]].forEach(([n,b])=>add(n,C&1<<b,D&1<<b));
+ return {mil:!!(A&0x80),count:A&0x7f,list}}
+// Mode 06 on CAN: 46, then records of monitor id, test id, unit id, value, min, max.
+function parseMode06(b){const out=[];if(b[0]!==0x46)return out;for(let i=1;i+9<=b.length;i+=9){const w=k=>b[i+k]<<8|b[i+k+1];out.push({mid:b[i],tid:b[i+1],uas:b[i+2],raw:w(3),min:w(5),max:w(7)})}return out}
+function bitmap(d,base){const s=new Set();for(let i=0;i<32;i++)if(d[i>>3]&(0x80>>(i&7)))s.add(base+1+i);return s}
+
+// ---------- ELM327 ----------
+class ELM{
+ constructor(t,log){this.kind='elm';this.label='ELM327';this.t=t;this.log=log;this.buf='';this.q=Promise.resolve();this.headers=false;this.target=null;this.canTarget=false;this.canMulti=false;this.multiPid=false;this.stat={n:0,ms:0,miss:0};
+  t.onData=b=>{this.buf+=dec.decode(b).replace(/\0/g,'');const i=this.buf.indexOf('>');if(i<0)return;const r=this.buf.slice(0,i);this.buf=this.buf.slice(i+1);if(this.wait)this.wait(r)}}
+ send(cmd,ms=3000){
+  if(!elmAllowed(cmd))return Promise.reject(new Error('Blocked: '+cmd+' is not on the read-only list'));
+  const p=this.q.then(()=>new Promise((ok,bad)=>{
+   const t0=now();this.buf='';
+   const to=setTimeout(()=>{this.wait=null;this.stat.miss++;bad(new Error('No answer to '+cmd))},ms);
+   this.wait=r=>{clearTimeout(to);this.wait=null;const dt=now()-t0;this.stat.n++;this.stat.ms+=dt;
+    const lines=r.split(/[\r\n]+/).map(l=>l.trim()).filter(l=>l&&l.replace(/\s/g,'')!==cmd&&!/^SEARCHING/i.test(l));
+    if(this.trace)this.trace(cmd,lines,dt);ok(lines)};
+   this.t.write(enc.encode(cmd+'\r')).catch(e=>{clearTimeout(to);this.wait=null;bad(e)});
+  }));
+  this.q=p.catch(()=>{});return p;
+ }
+ async try(cmd,ms){try{return await this.send(cmd,ms)}catch(e){return null}}
+ // Point requests at the engine computer (7E0) or at every module (7DF).
+ async aim(h){if(this.target===h)return true;if(h==='7E0'&&!this.canTarget)return false;const r=await this.try('ATSH'+h,2000);const ok=!!r&&r.some(l=>/OK/i.test(l));this.target=ok?h:null;return ok}
+ async ask(cmd,{to='7E0',ms=4000}={}){
+  if(!(await this.aim(to))&&to==='7E0'&&/^2/.test(cmd))throw new Error('This adapter can not ask one module');
+  let lines=await this.send(cmd,ms);
+  if(lines.some(l=>/BUFFER|CAN ERROR|STOPPED|<RX/i.test(l)))lines=await this.send(cmd,ms);
+  const all=parseReply(lines,this.headers),want=parseInt(cmd.slice(0,2),16)+0x40;
+  const good=all.filter(m=>m.bytes[0]===want);
+  const neg=all.find(m=>m.bytes[0]===0x7f&&m.bytes[2]!==0x78);
+  return {msgs:good,refused:!good.length&&neg?(NRC[neg.bytes[2]]||'code '+hex(neg.bytes[2])):null,lines};
+ }
+ async init(){
+  const L=this.log,info={adapter:'ELM327'};
+  const hello=async()=>{try{await this.t.write(enc.encode('\r'))}catch(e){}await sleep(400);this.buf='';return this.try('ATI',4000)};
+  let r=await hello();
+  if(!r&&this.t.modes)for(const m of this.t.modes())if(!r&&m!==this.t.mode){this.t.mode=m;L('Trying the other Bluetooth write mode');r=await hello()}
+  if(!r)throw new Error('The scanner linked but never answered. Unplug it for 10 seconds, plug it back in and try again.');
+  info.adapter=r.join(' ');L('Adapter: '+info.adapter);
+  await this.try('ATD');
+  for(const c of ['ATE0','ATL0','ATS0','ATCAF1','ATAT1','ATSP0','ATH1'])if(!(await this.try(c,2500))){await sleep(500);if(!(await this.try(c,2500)))L(c+': no answer')}
+  this.target='7DF';
+  L('Waiting for the car (up to 15 seconds)');
+  let a=await this.try('0100',15000);const has=x=>x&&/41\s?00/.test(x.join(' '));
+  if(!has(a)){L('Automatic protocol search failed, trying CAN 500k directly');await this.try('ATSP6');a=await this.try('0100',8000)}
+  if(!has(a))throw new Error('The scanner works but the car did not answer. Is the key in RUN?');
+  this.headers=/^7E[89A-F]0[0-9A-F]4100/m.test(a.map(l=>l.replace(/\s/g,'')).join('\n'));
+  if(!this.headers)await this.try('ATH0');
+  const sh=await this.try('ATSH7E0',2000);
+  if(sh&&sh.some(l=>/OK/i.test(l))){const p=parseReply((await this.try('0100',5000))||[],this.headers).filter(m=>m.bytes[0]===0x41);
+   this.canTarget=p.length>0&&p.every(m=>!m.id||m.id==='7E8');this.target='7E0'}
+  if(!this.canTarget){await this.try('ATSH7DF');this.target='7DF'}
+  const sup=new Set();
+  for(const base of [0,0x20,0x40,0x60]){const x=await this.ask('01'+hex(base),{ms:5000}).catch(()=>null);if(!x||!x.msgs.length)break;let more=false;
+   for(const m of x.msgs)for(const p of bitmap(m.bytes.slice(2),base)){sup.add(hex(p));if(p===base+0x20)more=true}if(!more)break}
+  const m=await this.ask('010C0D05',{ms:5000}).catch(()=>null);
+  this.multiPid=!!(m&&m.msgs[0]&&Object.keys(parsePids(m.msgs[0].bytes,DD.LEN)).length===3);
+  try{info.protocol=(await this.send('ATDPN')).join('').replace(/^A/,'')}catch(e){}
+  L('Engine computer offers '+sup.size+' readings. '+(this.canTarget?'One-module requests work.':'One-module requests do NOT work, so deep reads are off.'));
+  return {sup,info};
+ }
+ // Checks what this adapter can really do. Clones often answer OK and then do nothing.
+ async qualify(){
+  const out=[],add=(name,ok,detail)=>out.push({name,ok,detail});
+  const v=await this.volts().catch(()=>null);add('Reads plug voltage',v>9&&v<16.5,v?v.toFixed(1)+' V':'no answer');
+  add('Shows which module answered',this.headers,this.headers?'yes':'no, codes can not be tied to a module');
+  add('Can ask only the engine computer',this.canTarget,this.canTarget?'yes':'no, so oil pressure, trans temp and other deep reads are off');
+  const c=await this.ask('0904',{ms:6000}).catch(()=>null),cb=c&&c.msgs[0]&&c.msgs[0].bytes;this.canMulti=!!cb&&cb.length>=19;
+  add('Handles long replies',this.canMulti,this.canMulti?cb.length+' bytes joined correctly':'no, so oil temperature and some test results may be missing');
+  add('Several readings per request',this.multiPid,this.multiPid?'yes, live data will be quicker':'no, live data will be slower');
+  let n=0;const t0=now();for(let i=0;i<10;i++){const r=await this.ask('010C',{ms:3000}).catch(()=>null);if(r&&r.msgs.length)n++}
+  const ms=Math.round((now()-t0)/10);add('Speed and reliability',n>=9&&ms<500,n+' of 10 answered, '+ms+' ms each');
+  return {at:Date.now(),deep:this.canTarget,checks:out};
+ }
+ async volts(){const r=await this.send('ATRV',2000),v=parseFloat(r.join('').replace(/[^0-9.]/g,''));if(!Number.isFinite(v))throw new Error('No voltage');return v}
+ async pids(list){const out={};
+  const go=async c=>{const r=await this.ask('01'+c.join(''),{ms:3000});for(const m of [...r.msgs].sort((a,b)=>(a.id==='7E8')-(b.id==='7E8')))Object.assign(out,parsePids(m.bytes,DD.LEN))};
+  if(this.multiPid)for(let i=0;i<list.length;i+=6)await go(list.slice(i,i+6));else for(const p of list)await go([p]);
+  return out}
+ async codes(){const out={};for(const [k,s] of [['stored','03'],['pending','07'],['permanent','0A']]){const r=await this.ask(s,{to:'7DF',ms:6000}).catch(()=>null);
+   out[k]=r&&r.msgs.length?parseCodes(r.msgs,parseInt(s,16)):null}return out}
+ async freeze(){const r=await this.ask('020200').catch(()=>null),b=r&&r.msgs[0]&&r.msgs[0].bytes;if(!b||b.length<5||!(b[3]||b[4]))return null;
+  const f={code:codeText(b[3],b[4]),vals:{}};for(const p of DD.PIDS.filter(p=>p.ff)){const x=await this.ask('02'+p.pid+'00').catch(()=>null),d=x&&x.msgs[0]&&x.msgs[0].bytes.slice(3);if(d&&d.length>=p.bytes)f.vals[p.key]=p.f(...d)}return f}
+ async mode06(onStep){
+  const mids=[];for(const base of [0,0x20,0x40,0x60,0x80,0xa0]){const r=await this.ask('06'+hex(base),{ms:5000}).catch(()=>null),b=r&&r.msgs[0]&&r.msgs[0].bytes;if(!b||b[1]!==base)break;const s=bitmap(b.slice(2),base);for(const m of s)if(m%0x20)mids.push(m);if(!s.has(base+0x20))break}
+  const rows=[],missed=[];for(const m of mids){if(onStep)onStep(m,mids);const r=await this.ask('06'+hex(m),{ms:5000}).catch(()=>null);const x=r&&r.msgs[0]?parseMode06(r.msgs[0].bytes):[];if(x.length)rows.push(...x);else missed.push(m)}
+  return {supported:mids,rows,missed}}
+ async enh(def){const r=await this.ask(def.req,{ms:5000});if(!r.msgs.length)return {ok:false,err:r.refused||'no answer'};return DD.decodeEnh(def,r.msgs[0].bytes)}
+ async close(){try{await this.aim('7DF')}catch(e){}await this.t.close()}
+}
+
+// ---------- Maddox / Innova ----------
+// Request: AD cmd len data sum. Reply: DA or DD, cmd+1, length (2 bytes, low first), data, sum. DD C1 = OK, DD C2 = refused, DD C3 = still working.
+const listOk=d=>d.length>=6&&d[4]===0xaa&&(d[0]|d[1]<<8|d[2]<<16)===d.length-5;
+function parseModuleList(d){if(!listOk(d))throw new Error('Module list not understood');const out=[];let i=6;
+ for(let s=0;s<d[5];s++){const sys=d[i]|d[i+1]<<8,n=d[i+2];i+=3;if(i+n*2>d.length)throw new Error('Module list cut short');for(let k=0;k<n;k++,i+=2)out.push({sys,id:d[i]|d[i+1]<<8})}return out}
+class INN{
+ constructor(t,log){this.kind='innova';this.label='Maddox';this.t=t;this.log=log;this.rx=[];this.q=Promise.resolve();t.mode='resp';t.onData=b=>this.feed(b)}
+ feed(b){for(const x of b)this.rx.push(x);
+  while(this.rx.length){const s=this.rx.findIndex(x=>x===0xda||x===0xdd);if(s<0){this.rx=[];return}if(s)this.rx.splice(0,s);if(this.rx.length<5)return;
+   const tot=(this.rx[2]|this.rx[3]<<8)+5;if(tot>3005){this.rx.shift();continue}if(this.rx.length<tot)return;
+   let sum=0;for(let i=0;i<tot-1;i++)sum+=this.rx[i];if((sum&255)!==this.rx[tot-1]){this.rx.shift();continue}this.frame(this.rx.splice(0,tot))}}
+ frame(f){const type=f[0],cmd=f[1],d=f.slice(4,-1);if(type===0xdd&&cmd===0xc3)return;
+  if(this.w&&this.w.want===cmd&&(!this.w.match||this.w.match({type,d}))){const w=this.w;this.w=null;clearTimeout(w.to);w.ok({type,d});return}
+  if(cmd===0x46&&type===0xda&&this.onStream&&d[0]===1)this.onStream(hex(d[1]),d.slice(2))}
+ cmd(c,data=[],ms=4000,want=(c+1)&255,match){
+  if(!innAllowed(c,data))return Promise.reject(new Error('Blocked: command '+hex(c)+' is not on the read-only list'));
+  const p=this.q.then(()=>new Promise((ok,bad)=>{const f=[0xad,c,data.length,...data];f.push(f.reduce((a,b)=>a+b,0)&255);
+   const to=setTimeout(()=>{this.w=null;bad(new Error('No answer from the Maddox'))},ms);this.w={want,ok,to,match};
+   if(this.trace)this.trace(hexs(f));
+   this.t.write(new Uint8Array(f)).catch(e=>{clearTimeout(to);this.w=null;bad(e)})}));
+  this.q=p.catch(()=>{});return p}
+ async probe(){const v=await this.cmd(0xe1,[],4000);if(v.type!==0xda)throw new Error('not Innova');this.fw=(String.fromCharCode(...v.d).match(/V[\d.]+/g)||[]).pop()||'?';return true}
+ async hello(){for(const [c,ms] of [[0x47,4000],[0x48,12000],[0x40,6000]])try{await this.cmd(c,[],ms)}catch(e){}
+  const r=await this.cmd(0x41,[],8000).catch(()=>null);return new Set(r&&r.type===0xda?r.d.map(p=>hex(p)):[])}
+ async init(){if(!this.fw)await this.probe();this.log('Maddox firmware '+this.fw+'. Finding the car (about 5 seconds)');const sup=await this.hello();
+  if(!sup.size)throw new Error('The Maddox works but the car did not answer. Is the key in RUN?');this.log('The car offers '+sup.size+' readings');return {sup,info:{adapter:'Maddox / Innova, firmware '+this.fw,protocol:'handled by the Maddox'}}}
+ async pids(list){const out={};for(const p of list){await this.cmd(0x43);await this.cmd(0x42,[0x32,0,1,parseInt(p,16)]);const r=await this.cmd(0x45,[],4000,0x46);if(r.type===0xda&&r.d[0]===1&&hex(r.d[1])===p)out[p]=r.d.slice(2)}
+  await this.cmd(0x43).catch(()=>{});return out}
+ async stream(list,cb){await this.cmd(0x43);const r=await this.cmd(0x42,[0x64,0,1,...list.slice(0,8).map(p=>parseInt(p,16))]);if(r.type===0xdd&&r.d[0]!==0xc1)throw new Error('The Maddox refused that sensor list');this.onStream=cb;await this.cmd(0x46,[1],4000,0x47);this.on=true}
+ async unstream(){this.onStream=null;if(!this.on)return;this.on=false;await this.cmd(0x46,[0],4000,0x47).catch(()=>{});await this.cmd(0x43).catch(()=>{})}
+ async volts(){const r=await this.cmd(0x3c,[2],1500);if(r.type!==0xda||r.d.length<2)throw new Error('No voltage');return (r.d[0]|r.d[1]<<8)/1000}
+ async rpm(){const r=await this.cmd(0x3c,[1],1500);if(r.type!==0xda||r.d.length<2)throw new Error('No RPM');return r.d[0]|r.d[1]<<8}
+ async modules(onStep){
+  await this.cmd(0x80,[4,0,0,0,0x64,0,0,0,0,1,0,0,0,0,0,0],15000,undefined,r=>r.d[0]===0xaa||r.type===0xdd).catch(()=>{});
+  const l=await this.cmd(0x80,[4,0,0,0,0x65,0,0,0,4,0,3,0],15000,undefined,r=>r.type===0xda&&listOk(r.d));const list=parseModuleList(l.d),out=[];
+  for(const m of list){if(onStep)onStep(out.length,list.length,m);let row={...m,ok:false,codes:[]};
+   try{const none=d=>d.join(',')==='2,0,0,0,17,0,0';
+    const r=await this.cmd(0x80,[4,0,0,0,0x65,0,0,0,4,0,5,m.sys&255,m.sys>>8,m.id&255,m.id>>8],25000,undefined,r=>r.type===0xda&&(none(r.d)||(r.d.length>=19&&listOk(r.d)&&(r.d[5]|r.d[6]<<8)===m.id)));
+    const d=r.d;if(!none(d)){const n=d[17],sz=(d[18]||2)+1;if(sz>=3&&19+n*sz<=d.length){row.ok=true;for(let k=0;k<n;k++){const o=19+k*sz;row.codes.push({code:codeText(d[o],d[o+1]),status:d[o+sz-1]})}}}
+   }catch(e){row.err=e.message}
+   out.push(row);if(onStep&&onStep.stop)break}
+  return out}
+ async service(id){const r=await this.cmd(0x61,[id,4],20000);if(r.type===0xdd||r.d.length<2||!(r.d[0]|r.d[1]))return null;
+  const g=await this.cmd(0x62,[r.d[0],r.d[1]],10000);if(g.type===0xdd||g.d.length!==10||g.d[0]!==r.d[0]||g.d[1]!==r.d[1])return null;
+  return new DataView(Uint8Array.from(g.d.slice(2)).buffer).getFloat64(0,true)}
+ async close(){await this.unstream();await this.t.close()}
+}
+// One button for both scanners: say hello the Maddox way first, then fall back to ELM327.
+async function detect(t,log,hint){
+ if(hint!=='elm'){const i=new INN(t,log),m=t.mode;try{await i.probe();return i}catch(e){if(hint==='innova')throw new Error('That does not answer like a Maddox. Pick it again, or close RepairSolutions2 first.');t.mode=t.modes&&t.modes().length?t.modes()[0]:m}}
+ return new ELM(t,log)}
+Object.assign(DD,{sleep,hex,hexs,elmAllowed,innAllowed,BLE,ELM,INN,detect,parseReply,parseCodes,parsePids,parseMonitors,parseMode06,parseModuleList,bitmap,codeText,NRC});
+})();
+</script>
+<script>
+// Dodge Diagnostics: what can be read, how each reading is decoded, and where that knowledge comes from.
+(function(){
+const DD=globalThis.DD=globalThis.DD||{};
+const F=c=>c*1.8+32,PCT=a=>a*100/255,TRIM=a=>(a-128)*100/128,MI=k=>k*0.621371,W=(a,b)=>a*256+b,S16=(a,b)=>W(a,b)<<16>>16;
+
+// ---------- vehicles ----------
+DD.CARS={
+ journey:{id:'journey',name:'2014 Journey SXT 3.6L',engine:'3.6L Pentastar V6',cyl:6,deep:true,
+  rows:[{bank:1,cyl:[1,3,5],where:'Rear bank, by the firewall'},{bank:2,cyl:[2,4,6],where:'Front bank, by the radiator'}],view:'Seen from the front bumper, looking in'},
+ dakota:{id:'dakota',name:'2008 Dakota 4.7L',engine:'4.7L V8',cyl:8,deep:false,
+  rows:[{bank:1,cyl:[1,3,5,7],where:'Driver side'},{bank:2,cyl:[2,4,6,8],where:'Passenger side'}],view:'Cylinders 1 and 2 are at the radiator end'}};
+
+// ---------- standard readings (SAE J1979) ----------
+// key, pid, label, unit, group, bytes, formula, decimals, options
+DD.PIDS=[
+ ['rpm','0C','Engine speed','rpm','Engine',2,(a,b)=>W(a,b)/4,0,{ff:1,hi:6500}],
+ ['spd','0D','Road speed','mph','Engine',1,a=>MI(a),0,{ff:1,hi:100}],
+ ['load','04','Engine load','%','Engine',1,PCT,0,{ff:1,hi:100}],
+ ['adv','0E','Spark timing','°','Engine',1,a=>a/2-64,1,{lo:-20,hi:50}],
+ ['run','1F','Time since start','s','Engine',2,W,0,{}],
+ ['aload','43','Absolute load','%','Engine',2,(a,b)=>W(a,b)*100/255,0,{hi:100}],
+ ['ect','05','Coolant','°F','Temperatures',1,a=>F(a-40),0,{ff:1,lo:0,hi:260}],
+ ['iat','0F','Intake air','°F','Temperatures',1,a=>F(a-40),0,{ff:1,lo:0,hi:200}],
+ ['amb','46','Outside air','°F','Temperatures',1,a=>F(a-40),0,{lo:0,hi:130}],
+ ['cat1','3C','Catalyst, bank 1','°F','Temperatures',2,(a,b)=>F(W(a,b)/10-40),0,{hi:1800,note:'Calculated by the engine computer, not a sensor'}],
+ ['cat2','3D','Catalyst, bank 2','°F','Temperatures',2,(a,b)=>F(W(a,b)/10-40),0,{hi:1800,note:'Calculated by the engine computer, not a sensor'}],
+ ['map','0B','Manifold pressure','kPa','Air',1,a=>a,0,{ff:1,hi:105}],
+ ['baro','33','Outside air pressure','kPa','Air',1,a=>a,0,{lo:60,hi:110}],
+ ['tps','11','Throttle','%','Air',1,PCT,0,{hi:100}],
+ ['rtps','45','Throttle, relative','%','Air',1,PCT,0,{hi:100}],
+ ['ctps','4C','Throttle, commanded','%','Air',1,PCT,0,{hi:100}],
+ ['app','49','Gas pedal','%','Air',1,PCT,0,{hi:100}],
+ ['stft1','06','Short trim, bank 1','%','Fuel',1,TRIM,1,{ff:1,lo:-25,hi:25}],
+ ['ltft1','07','Long trim, bank 1','%','Fuel',1,TRIM,1,{ff:1,lo:-25,hi:25}],
+ ['stft2','08','Short trim, bank 2','%','Fuel',1,TRIM,1,{ff:1,lo:-25,hi:25}],
+ ['ltft2','09','Long trim, bank 2','%','Fuel',1,TRIM,1,{ff:1,lo:-25,hi:25}],
+ ['fss','03','Fuel loop','','Fuel',2,a=>({1:'Open',2:'Closed',4:'Open, load',8:'Open, fault',16:'Closed, fault'}[a]||'Off'),null,{text:1}],
+ ['lam','44','Commanded air/fuel','λ','Fuel',2,(a,b)=>W(a,b)/32768,2,{lo:.6,hi:1.4}],
+ ['fuel','2F','Fuel level','%','Fuel',1,PCT,0,{hi:100}],
+ ['o2b1','14','O2 upstream, bank 1','V','Oxygen sensors',2,a=>a/200,2,{hi:1.1}],
+ ['o2b2','18','O2 upstream, bank 2','V','Oxygen sensors',2,a=>a/200,2,{hi:1.1}],
+ ['o2d1','15','O2 downstream, bank 1','V','Oxygen sensors',2,a=>a/200,2,{hi:1.1}],
+ ['o2d2','19','O2 downstream, bank 2','V','Oxygen sensors',2,a=>a/200,2,{hi:1.1}],
+ ['volt','42','Computer voltage','V','Electrical',2,(a,b)=>W(a,b)/1000,2,{lo:8,hi:16}],
+ ['purge','2E','EVAP purge','%','Emissions',1,PCT,0,{hi:100}],
+ ['evap','32','EVAP pressure','Pa','Emissions',2,(a,b)=>S16(a,b)/4,0,{lo:-3000,hi:3000}],
+ ['mildist','21','Miles with light on','mi','Emissions',2,(a,b)=>MI(W(a,b)),0,{}],
+ ['clrdist','31','Miles since codes cleared','mi','Emissions',2,(a,b)=>MI(W(a,b)),0,{}],
+ ['warmups','30','Warm-ups since cleared','','Emissions',1,a=>a,0,{}]
+].map(r=>({key:r[0],pid:r[1],label:r[2],unit:r[3],group:r[4],bytes:r[5],f:r[6],dp:r[7],...r[8]}));
+// Reply lengths, including PIDs this app reads but does not chart. Needed to split several PIDs out of one reply.
+DD.LEN=Object.assign({'00':4,'20':4,'40':4,'60':4,'01':4,'13':1,'1C':1,'41':4,'47':1,'4A':1,'51':1,'52':1,'10':2,'2C':1,'2D':1},Object.fromEntries(DD.PIDS.map(p=>[p.pid,p.bytes])));
+
+// ---------- deep readings (Chrysler, engine computer 7E0, services 21 and 22) ----------
+// Formulas: OBDb (github.com/OBDb), CC BY-SA 4.0. seen = cars whose logged replies include this exact request.
+const V6='2012 Journey 3.6',J14='2014 Wrangler 3.6',C13='2013 Chrysler 200 3.6';
+const e=(key,req,label,unit,group,bytes,f,dp,o={})=>({key,req,echo:hex2(parseInt(req.slice(0,2),16)+0x40)+req.slice(2),label,unit,group,bytes,f,dp,deep:true,seen:[V6,J14,C13],...o});
+const hex2=n=>n.toString(16).toUpperCase();
+DD.ENH=[
+ e('oilp','22022A','Oil pressure','psi','Oil',1,a=>a*0.58,0,{hi:100,bad:a=>a===255}),
+ e('oilt','212D','Oil temperature','°F','Oil',8,(...d)=>d[7]*1.8-83,0,{lo:-40,hi:300,bad:(...d)=>d[7]===255,long:1}),
+ e('vvtt','22069F','Cam oil temperature','°F','Oil',1,a=>F(a-64),0,{lo:-40,hi:300,bad:a=>a===255}),
+ e('ttemp','22B010','Transmission fluid','°F','Transmission',2,(a,b)=>W(a,b)/64,0,{lo:-40,hi:300,seen:[V6,C13]}),
+ e('ttemp2','2118','Transmission fluid, 2nd source','°F','Transmission',2,(a,b)=>W(a,b)/64,0,{lo:-40,hi:300,seen:[V6,C13],bad:a=>a===255}),
+ e('linep','2117','Line pressure','psi','Transmission',3,(a,b,c)=>c,0,{hi:255,seen:[V6,C13]}),
+ e('slip','22B028','Converter slip','rpm','Transmission',2,S16,0,{lo:-300,hi:2500,seen:[V6,C13]}),
+ e('inj1','220234','Injector pulse, cyl 1','ms','Cylinders',4,(a,b,c,d)=>(a*16777216+b*65536+c*256+d)/1000,2,{hi:15}),
+ e('inj2','220235','Injector pulse, cyl 2','ms','Cylinders',4,(a,b,c,d)=>(a*16777216+b*65536+c*256+d)/1000,2,{hi:15}),
+ e('inj3','220236','Injector pulse, cyl 3','ms','Cylinders',4,(a,b,c,d)=>(a*16777216+b*65536+c*256+d)/1000,2,{hi:15}),
+ e('inj4','220237','Injector pulse, cyl 4','ms','Cylinders',4,(a,b,c,d)=>(a*16777216+b*65536+c*256+d)/1000,2,{hi:15}),
+ e('cam1','2206C2','Intake cam 1 offset','°','Cylinders',2,(a,b)=>S16(a,b)/10,1,{lo:-60,hi:60}),
+ e('knock1','2201A9','Knock sensor 1','V','Cylinders',2,(a,b)=>W(a,b)/13107,2,{hi:5}),
+ e('knock2','2201AA','Knock sensor 2','V','Cylinders',2,(a,b)=>W(a,b)/13107,2,{hi:5}),
+ e('booster','220944','Brake booster vacuum','kPa','Other',2,(a,b)=>S16(a,b)/100,0,{lo:-5,hi:100}),
+ e('achi','220329','A/C high side','psi','Other',1,a=>a*14*0.145038,0,{hi:500}),
+ e('odo','22043B','Odometer','mi','Other',2,(a,b)=>W(a,b)*8.192,0,{hi:500000,note:'Moves in 8-mile steps'}),
+ // Twins: the same quantity is also a standard reading, so these prove whether this car uses the same ID map.
+ e('xect','22011D','Coolant (deep copy)','°F','Cross-check',1,a=>F(a-64),0,{lo:-40,hi:300,twin:'ect',tol:6,seen:[J14,C13]}),
+ e('xmap','220174','Manifold pressure (deep copy)','kPa','Cross-check',2,(a,b)=>W(a,b)/5,1,{hi:110,twin:'map',tol:5}),
+ e('xbaro','220109','Outside pressure (deep copy)','kPa','Cross-check',2,(a,b)=>W(a,b)/5,1,{lo:50,hi:110,twin:'baro',tol:2.5}),
+ e('xamb','220127','Outside air (deep copy)','°F','Cross-check',1,a=>a*1.8-83,0,{lo:-60,hi:160,twin:'amb',tol:6})
+];
+DD.BY=Object.fromEntries([...DD.PIDS,...DD.ENH].map(p=>[p.key,p]));
+DD.PLUG={key:'plug',label:'Plug voltage',unit:'V',group:'Electrical',dp:1,lo:8,hi:16};DD.BY.plug=DD.PLUG;
+DD.byPid=Object.fromEntries(DD.PIDS.map(p=>[p.pid,p]));
+DD.decodeEnh=(def,b)=>{
+ const h=b.map(x=>x.toString(16).toUpperCase().padStart(2,'0')).join('');
+ if(!h.startsWith(def.echo))return {ok:false,err:'reply did not match the request'};
+ const d=b.slice(def.echo.length/2);if(d.length<def.bytes)return {ok:false,err:'reply too short'};
+ const a=d.slice(0,def.bytes);if(def.bad&&def.bad(...a))return {ok:false,err:'module says no valid value',raw:h};
+ const v=def.f(...a);if(!Number.isFinite(v)||v<(def.lo??0)||v>def.hi)return {ok:false,err:'outside a believable range ('+v.toFixed(1)+' '+def.unit+')',raw:h};
+ return {ok:true,v,raw:h}};
+DD.fmt=(p,v)=>v==null?'–':typeof v==='string'?v:(p.key==='odo'?Math.round(v).toLocaleString('en-US'):v.toFixed(p.dp??0));
+
+// ---------- Maddox service checks (item ids RepairSolutions2 uses) ----------
+DD.SERVICE=[
+ {id:0x1d,key:'oillife',label:'Oil life',unit:'%',dp:0,f:x=>x,lo:0,hi:100},
+ {id:0x2b,key:'svctt',label:'Transmission fluid',unit:'°F',dp:0,f:x=>x/64,lo:-1,hi:300,note:'Scale matches the RepairSolutions2 screen, not yet a thermometer'},
+ {id:0x2f,key:'tlf',label:'Tire, left front',unit:'psi',dp:0,f:x=>x,lo:1,hi:80},
+ {id:0x30,key:'trf',label:'Tire, right front',unit:'psi',dp:0,f:x=>x,lo:1,hi:80,note:'Corner not proven'},
+ {id:0x31,key:'tlr',label:'Tire, left rear',unit:'psi',dp:0,f:x=>x,lo:1,hi:80,note:'Corner not proven'},
+ {id:0x32,key:'trr',label:'Tire, right rear',unit:'psi',dp:0,f:x=>x,lo:1,hi:80}];
+
+// Module names by the Maddox's own ids. Journey list: matched to the RepairSolutions2 screen on Dec 16, 2026.
+const M={1:'Engine computer',2:'Transmission computer',297:'All-wheel drive',3:'ABS brakes',23:'Tire pressure',140:'Park assist',22:'Steering column',4:'Airbags',27:'Key and radio hub',36:'Power steering',25:'Body computer',26:'Instrument cluster',8:'Amplifier',334:'Driver door',11:'Hands-free phone',30:'Heated seats',178:'Heating and A/C',144:'Center switches',12:'Theft alarm',335:'Passenger door',33:'Telematics',47:'Rear video',60:'Vehicle tracking'};
+const MD={1:'Engine computer',3:'ABS brakes',4:'Airbags',17:'Wireless control and tires',9:'Instrument cluster',339:'Front control module',178:'Radio (unproven)',306:'Gateway (unproven)'};
+DD.modName=(id,car)=>(car==='dakota'?MD:M)[id]||'Module '+id;
+
+// ---------- Mode 06 test results ----------
+const U={0x01:[1,''],0x02:[.1,''],0x03:[.01,''],0x04:[.001,''],0x05:[.0000305,''],0x06:[.000305,''],0x07:[.25,'rpm'],0x08:[.01,'km/h'],0x09:[1,'km/h'],0x0A:[.122,'mV'],0x0B:[.001,'V'],0x0C:[.01,'V'],0x0D:[.00390625,'mA'],0x0E:[.001,'A'],0x0F:[.01,'A'],0x10:[1,'ms'],0x11:[100,'ms'],0x12:[1,'s'],0x13:[1,'mΩ'],0x14:[1,'Ω'],0x15:[1,'kΩ'],0x16:[.1,'°C',-40],0x17:[.01,'kPa'],0x18:[.0117,'kPa'],0x19:[.079,'kPa'],0x1A:[1,'kPa'],0x1B:[10,'kPa'],0x1C:[.01,'°'],0x1D:[.5,'°'],0x1E:[.0000305,'ratio'],0x1F:[.05,'ratio'],0x20:[.00390625,'ratio'],0x21:[1,'mHz'],0x22:[1,'Hz'],0x24:[1,'counts'],0x27:[.01,'g/s'],0x28:[1,'g/s'],0x29:[.25,'Pa/s'],0x2F:[.01,'%'],0x30:[.001526,'%'],0x34:[1,'min'],0x35:[10,'ms'],0x39:[.01,'%',-327.68],
+ 0x81:[1,''],0x82:[.1,''],0x83:[.01,''],0x84:[.001,''],0x85:[.0000305,''],0x86:[.000305,''],0x8A:[.122,'mV'],0x8B:[.001,'V'],0x8C:[.01,'V'],0x8D:[.00390625,'mA'],0x8E:[.001,'A'],0x90:[1,'ms'],0x96:[.1,'°C'],0x99:[.1,'kPa'],0x9C:[.01,'°'],0x9D:[.5,'°'],0xA9:[.25,'Pa/s'],0xAF:[.01,'%'],0xB0:[.003052,'%'],0xFC:[.01,'kPa'],0xFD:[.001,'kPa'],0xFE:[.25,'Pa']};
+const TID={1:'Rich to lean threshold',2:'Lean to rich threshold',5:'Rich to lean switch time',6:'Lean to rich switch time',7:'Lowest voltage',8:'Highest voltage',9:'Time between switches',10:'Sensor period',11:'Average, last 10 drives',12:'This drive or last drive'};
+DD.midName=m=>{const s=['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'];
+ if(m>=0xa2&&m<=0xad)return 'Misfire, cylinder '+(m-0xa1);if(m===0xa1)return 'Misfire, whole engine';if(m>=1&&m<=8)return 'O2 sensor '+s[m-1];if(m>=0x41&&m<=0x48)return 'O2 heater '+s[m-0x41];
+ return {0x21:'Catalyst, bank 1',0x22:'Catalyst, bank 2',0x31:'EGR, bank 1',0x32:'EGR, bank 2',0x35:'Cam timing, bank 1',0x36:'Cam timing, bank 2',0x39:'EVAP, cap off or large leak',0x3a:'EVAP, 0.090 inch leak',0x3b:'EVAP, 0.040 inch leak',0x3c:'EVAP, 0.020 inch leak',0x3d:'EVAP purge flow',0x81:'Fuel system, bank 1',0x82:'Fuel system, bank 2'}[m]||'Test '+DD.hex(m)};
+// Scales one record. signed units use two's complement. pass is null when the record holds no usable limits.
+DD.m06=r=>{const u=U[r.uas],sg=r.uas>=0x80,c=x=>{const n=sg?x<<16>>16:x;return u?n*u[0]+(u[2]||0):n},v=c(r.raw),lo=c(r.min),hi=c(r.max);
+ const limits=!(r.min===0&&r.max===0)&&lo<=hi;
+ return {...r,name:DD.midName(r.mid),test:TID[r.tid]||'Test '+DD.hex(r.tid),v,lo,hi,unit:u?u[1]:'raw',ran:!(r.raw===0&&r.min===0&&r.max===0),pass:limits?v>=lo&&v<=hi:null}};
+DD.misfires=rows=>{const o={};for(const r of rows)if(r.mid>=0xa2&&r.mid<=0xad){const c=r.mid-0xa1;o[c]=o[c]||{avg:null,now:null,over:false};if(r.tid===0x0b)o[c].avg=r.raw;if(r.tid===0x0c)o[c].now=r.raw;if(r.max&&r.max<0xffff&&r.raw>r.max)o[c].over=true}return o};
+})();
+</script>
+<script>
+// Short plain-English code meanings. From DakotaScan's list plus cam timing, network and transmission codes for the 3.6L.
+(function(){const DD=globalThis.DD=globalThis.DD||{};DD.CODES={
+ B162C:"Left low beam control circuit high (front control module). It has switched between Active and Stored from drive to drive, so the fault comes and goes. Check the bulb, socket and connector",
+ B1630:"Right low beam control circuit high (front control module). It has switched between Active and Stored from drive to drive, so the fault comes and goes. Check the bulb, socket and connector",
+ B2213:"Instrument cluster (CCN) internal fault",
+ C1502:"Tire pressure sensor 2 internal fault (often a dead sensor battery)",
+ C1504:"Tire pressure sensor 4 internal fault (often a dead sensor battery)",
+ P0010:"Camshaft timing actuator circuit, bank 1",
+ P0011:"Bank 1 intake cam too far advanced",
+ P0012:"Bank 1 intake cam too far retarded",
+ P0013:"Bank 1 exhaust cam actuator circuit",
+ P0014:"Bank 1 exhaust cam too far advanced",
+ P0015:"Bank 1 exhaust cam too far retarded",
+ P0016:"Bank 1 intake cam and crank do not line up",
+ P0017:"Bank 1 exhaust cam and crank do not line up",
+ P0018:"Bank 2 intake cam and crank do not line up",
+ P0019:"Bank 2 exhaust cam and crank do not line up",
+ P0020:"Bank 2 intake cam actuator circuit",
+ P0021:"Bank 2 intake cam too far advanced",
+ P0022:"Bank 2 intake cam too far retarded",
+ P0023:"Bank 2 exhaust cam actuator circuit",
+ P0024:"Bank 2 exhaust cam too far advanced",
+ P0025:"Bank 2 exhaust cam too far retarded",
+ P0068:"Manifold pressure and throttle readings disagree",
+ P0100:"Air flow sensor circuit",
+ P0101:"Air flow sensor reading out of range",
+ P0102:"Air flow sensor reading too low",
+ P0103:"Air flow sensor reading too high",
+ P0105:"Manifold pressure / barometric sensor circuit",
+ P0106:"Manifold pressure sensor reading out of range",
+ P0107:"Manifold pressure sensor reading too low",
+ P0108:"Manifold pressure sensor reading too high",
+ P0110:"Intake air temp sensor circuit",
+ P0112:"Intake air temp sensor reading too low",
+ P0113:"Intake air temp sensor reading too high",
+ P0115:"Coolant temp sensor circuit",
+ P0116:"Coolant temp sensor reading out of range",
+ P0117:"Coolant temp sensor reading too low",
+ P0118:"Coolant temp sensor reading too high",
+ P0120:"Throttle position sensor circuit",
+ P0121:"Throttle position sensor reading out of range",
+ P0122:"Throttle position sensor reading too low",
+ P0123:"Throttle position sensor reading too high",
+ P0125:"Engine slow to warm up enough for closed loop",
+ P0128:"Engine running cooler than expected (often the thermostat)",
+ P0130:"Bank 1 upstream O2 sensor circuit",
+ P0131:"Bank 1 upstream O2 sensor voltage low",
+ P0132:"Bank 1 upstream O2 sensor voltage high",
+ P0133:"Bank 1 upstream O2 sensor slow to respond",
+ P0134:"Bank 1 upstream O2 sensor not responding",
+ P0135:"Bank 1 upstream O2 sensor heater circuit",
+ P0136:"Bank 1 downstream O2 sensor circuit",
+ P0137:"Bank 1 downstream O2 sensor voltage low",
+ P0138:"Bank 1 downstream O2 sensor voltage high",
+ P0139:"Bank 1 downstream O2 sensor slow to respond",
+ P0140:"Bank 1 downstream O2 sensor not responding",
+ P0141:"Bank 1 downstream O2 sensor heater circuit",
+ P0150:"Bank 2 upstream O2 sensor circuit",
+ P0151:"Bank 2 upstream O2 sensor voltage low",
+ P0152:"Bank 2 upstream O2 sensor voltage high",
+ P0153:"Bank 2 upstream O2 sensor slow to respond",
+ P0154:"Bank 2 upstream O2 sensor not responding",
+ P0155:"Bank 2 upstream O2 sensor heater circuit",
+ P0156:"Bank 2 downstream O2 sensor circuit",
+ P0157:"Bank 2 downstream O2 sensor voltage low",
+ P0158:"Bank 2 downstream O2 sensor voltage high",
+ P0159:"Bank 2 downstream O2 sensor slow to respond",
+ P0160:"Bank 2 downstream O2 sensor not responding",
+ P0161:"Bank 2 downstream O2 sensor heater circuit",
+ P0171:"Bank 1 running lean (too much air or too little fuel)",
+ P0172:"Bank 1 running rich",
+ P0174:"Bank 2 running lean (too much air or too little fuel)",
+ P0175:"Bank 2 running rich",
+ P0201:"Cylinder 1 injector circuit",
+ P0202:"Cylinder 2 injector circuit",
+ P0203:"Cylinder 3 injector circuit",
+ P0204:"Cylinder 4 injector circuit",
+ P0205:"Cylinder 5 injector circuit",
+ P0206:"Cylinder 6 injector circuit",
+ P0207:"Cylinder 7 injector circuit",
+ P0208:"Cylinder 8 injector circuit",
+ P0230:"Fuel pump relay circuit",
+ P0300:"Random or multiple cylinder misfire",
+ P0301:"Cylinder 1 misfire",
+ P0302:"Cylinder 2 misfire",
+ P0303:"Cylinder 3 misfire",
+ P0304:"Cylinder 4 misfire",
+ P0305:"Cylinder 5 misfire",
+ P0306:"Cylinder 6 misfire",
+ P0307:"Cylinder 7 misfire",
+ P0308:"Cylinder 8 misfire",
+ P0316:"Misfire detected on startup (first 1000 revolutions)",
+ P0320:"Crankshaft (engine speed) input circuit",
+ P0325:"Knock sensor circuit",
+ P0335:"Crankshaft position sensor circuit",
+ P0336:"Crankshaft position sensor reading out of range",
+ P0339:"Crankshaft position sensor signal intermittent",
+ P0340:"Camshaft position sensor circuit",
+ P0341:"Camshaft position sensor reading out of range",
+ P0344:"Camshaft position sensor signal intermittent",
+ P0345:"Bank 2 camshaft position sensor circuit",
+ P0351:"Ignition coil 1 circuit",
+ P0352:"Ignition coil 2 circuit",
+ P0353:"Ignition coil 3 circuit",
+ P0354:"Ignition coil 4 circuit",
+ P0355:"Ignition coil 5 circuit",
+ P0356:"Ignition coil 6 circuit",
+ P0357:"Ignition coil 7 circuit",
+ P0358:"Ignition coil 8 circuit",
+ P0365:"Bank 1 exhaust camshaft position sensor circuit",
+ P0390:"Bank 2 exhaust camshaft position sensor circuit",
+ P0403:"EGR control circuit",
+ P0411:"Secondary air injection flow problem",
+ P0420:"Bank 1 catalytic converter below efficiency",
+ P0430:"Bank 2 catalytic converter below efficiency",
+ P0440:"EVAP system fault",
+ P0441:"EVAP purge flow problem",
+ P0442:"Small EVAP leak (often the gas cap)",
+ P0443:"EVAP purge valve circuit",
+ P0446:"EVAP vent control circuit",
+ P0451:"EVAP pressure sensor reading out of range",
+ P0452:"EVAP pressure sensor reading too low",
+ P0453:"EVAP pressure sensor reading too high",
+ P0455:"Large EVAP leak (check the gas cap first)",
+ P0456:"Very small EVAP leak",
+ P0457:"EVAP leak, gas cap loose or missing",
+ P0460:"Fuel level sensor circuit",
+ P0461:"Fuel level sensor reading out of range",
+ P0462:"Fuel level sensor reading too low",
+ P0463:"Fuel level sensor reading too high",
+ P0480:"Radiator fan 1 control circuit",
+ P0500:"Vehicle speed sensor",
+ P0501:"Vehicle speed sensor reading out of range",
+ P0503:"Vehicle speed sensor signal erratic",
+ P0505:"Idle air control problem",
+ P0506:"Idle speed lower than expected",
+ P0507:"Idle speed higher than expected",
+ P0508:"Idle air control circuit low",
+ P0509:"Idle air control circuit high",
+ P0513:"Key not recognized by the immobilizer",
+ P0520:"Oil pressure sensor circuit",
+ P0521:"Oil pressure sensor reading out of range",
+ P0522:"Oil pressure sensor reading low",
+ P0523:"Oil pressure sensor reading high",
+ P0524:"Engine oil pressure too low",
+ P0532:"A/C pressure sensor reading too low",
+ P0533:"A/C pressure sensor reading too high",
+ P0551:"Power steering pressure switch reading out of range",
+ P0562:"System voltage low",
+ P0563:"System voltage high",
+ P0571:"Brake switch circuit",
+ P0600:"Engine computer communication fault",
+ P0601:"Engine computer memory fault",
+ P0602:"Engine computer not programmed",
+ P0604:"Engine computer memory (RAM) error",
+ P0605:"Engine computer memory (ROM) error",
+ P0606:"Engine computer processor fault",
+ P0607:"Engine computer performance",
+ P0613:"Transmission computer processor",
+ P0622:"Alternator field circuit",
+ P0627:"Fuel pump control circuit open",
+ P0634:"Engine or transmission computer too hot",
+ P0642:"5-volt sensor supply A low",
+ P0643:"5-volt sensor supply A high",
+ P0652:"5-volt sensor supply B low",
+ P0653:"5-volt sensor supply B high",
+ P0685:"Engine computer power relay control circuit",
+ P0688:"Engine computer power relay sense circuit",
+ P0700:"Transmission computer has a code stored",
+ P0703:"Brake switch input circuit",
+ P0705:"Transmission range sensor circuit",
+ P0706:"Transmission range sensor reading out of range",
+ P0710:"Transmission fluid temp sensor circuit",
+ P0711:"Transmission fluid temp sensor reading out of range",
+ P0712:"Transmission fluid temp sensor reading too low",
+ P0713:"Transmission fluid temp sensor reading too high",
+ P0715:"Transmission input speed sensor circuit",
+ P0720:"Transmission output speed sensor circuit",
+ P0725:"Engine speed input to transmission",
+ P0731:"Gear 1 ratio incorrect",
+ P0732:"Gear 2 ratio incorrect",
+ P0733:"Gear 3 ratio incorrect",
+ P0734:"Gear 4 ratio incorrect",
+ P0735:"Gear 5 ratio incorrect",
+ P0736:"Reverse ratio incorrect",
+ P0740:"Torque converter clutch circuit",
+ P0741:"Torque converter clutch stuck off or slipping",
+ P0743:"Torque converter clutch circuit",
+ P0748:"Pressure control solenoid circuit",
+ P0750:"Shift solenoid A",
+ P0755:"Shift solenoid B",
+ P0760:"Shift solenoid C",
+ P0783:"Shift from 3rd to 4th gear problem",
+ P0868:"Transmission line pressure low",
+ P0871:"Transmission pressure switch rationality",
+ P0882:"Transmission computer power input low",
+ P0884:"Transmission computer power input intermittent",
+ P0897:"Transmission fluid worn or low",
+ P0944:"Transmission lost prime (check fluid level first)",
+ P0992:"Transmission 2-4 pressure switch rationality",
+ P1105:"Barometric pressure solenoid circuit (Chrysler)",
+ P1192:"Intake air temp sensor reading low (Chrysler)",
+ P1193:"Intake air temp sensor reading high (Chrysler)",
+ P1281:"Engine is cold too long (Chrysler, often the thermostat)",
+ P1282:"Fuel pump relay circuit (Chrysler)",
+ P1294:"Target idle not reached (Chrysler)",
+ P1388:"Auto shutdown relay circuit (Chrysler)",
+ P1389:"No voltage from auto shutdown relay (Chrysler)",
+ P1391:"Intermittent loss of cam or crank sensor signal (Chrysler)",
+ P1398:"Misfire learning at its limit, check crank sensor (Chrysler)",
+ P1491:"Radiator fan relay circuit (Chrysler)",
+ P1494:"EVAP leak detection pump switch or mechanical fault (Chrysler)",
+ P1495:"EVAP leak detection pump solenoid circuit (Chrysler)",
+ P1496:"5-volt sensor supply too low (Chrysler)",
+ P1521:"Wrong engine oil type detected (Chrysler)",
+ P1594:"Charging system voltage too high (Chrysler)",
+ P1682:"Charging system voltage too low (Chrysler)",
+ P1684:"Battery was disconnected recently (Chrysler, normal after battery work)",
+ P1687:"No message from the instrument cluster (Chrysler)",
+ P1693:"Another module has a code stored (Chrysler, check all modules)",
+ P1696:"Engine computer memory write denied (Chrysler)",
+ P1698:"No messages from the transmission computer (Chrysler)",
+ P1756:"Transmission governor pressure not reaching target (Chrysler)",
+ P1762:"Transmission governor pressure sensor offset (Chrysler)",
+ P1763:"Transmission governor pressure sensor voltage high (Chrysler)",
+ P1764:"Transmission governor pressure sensor voltage low (Chrysler)",
+ P1765:"Transmission 12-volt supply relay circuit (Chrysler)",
+ P1899:"Park/neutral switch stuck (Chrysler)",
+ P2096:"Bank 1 running lean after the catalytic converter",
+ P2097:"Bank 1 running rich after the catalytic converter",
+ P2098:"Bank 2 running lean after the catalytic converter",
+ P2099:"Bank 2 running rich after the catalytic converter",
+ P2101:"Electronic throttle motor circuit range",
+ P2110:"Electronic throttle in limp mode",
+ P2111:"Electronic throttle stuck open",
+ P2112:"Electronic throttle stuck closed",
+ P2118:"Electronic throttle motor current",
+ P2122:"Gas pedal sensor 1 reading too low",
+ P2127:"Gas pedal sensor 2 reading too low",
+ P2135:"Throttle position sensors 1 and 2 disagree",
+ P2138:"Gas pedal sensors 1 and 2 disagree",
+ P2172:"Sudden high airflow, possible big vacuum leak",
+ P2173:"High airflow, possible vacuum leak",
+ P2181:"Cooling system performance (engine not reaching or holding temperature)",
+ P2195:"Bank 1 upstream O2 sensor stuck lean",
+ P2196:"Bank 1 upstream O2 sensor stuck rich",
+ P2197:"Bank 2 upstream O2 sensor stuck lean",
+ P2198:"Bank 2 upstream O2 sensor stuck rich",
+ P2302:"Ignition coil 1 secondary circuit",
+ P2503:"Charging system voltage low",
+ P2504:"Charging system voltage high",
+ U0100:"No messages from the engine computer",
+ U0101:"No messages from the transmission computer",
+ U0121:"No messages from the ABS module",
+ U0140:"No messages from the body computer",
+ U0141:"No messages from the front power module",
+ U0151:"No messages from the airbag module",
+ U0155:"No messages from the instrument cluster"
+}})();
+</script>
+<script>
+// Dodge Diagnostics: turns saved readings into findings. Pure functions, no page or adapter code.
+// A finding is a place to look, never a verdict. Missing data is listed as "not checked", never as healthy.
+// Limits marked (general) are common workshop rules of thumb, not a Chrysler specification.
+(function(){
+const DD=globalThis.DD=globalThis.DD||{};
+const R=(x,d=0)=>Number(x).toFixed(d),sg=(x,d=0)=>(x>0?'+':'')+R(x,d),has=x=>typeof x==='number'&&Number.isFinite(x);
+const join=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+const LEAK='Do a cylinder leak-down test on the suspect cylinder. In bulletin 09-002-14 Rev. B, Chrysler replaces the left (2-4-6) head on 2011-2013 3.6L Journeys at 25% leakage or more. The 2014 is not on that list, but the same test shows a leaking valve.';
+
+DD.diagnose=rec=>{
+ const s=rec.sec||{},d=k=>s[k]&&s[k].data,car=DD.CARS[rec.car]||DD.CARS.journey,J=car.id==='journey',out=[];
+ const add=(sev,area,title,why,next=[],o={})=>out.push({sev,area,title,why:[].concat(why),next:[].concat(next),...o});
+ const bankOf=c=>car.rows.find(r=>r.cyl.includes(c))?.bank;
+ // --- all codes, one list ---
+ const seen={},put=(code,kind,mod)=>{const k=seen[code]=seen[code]||{code,kinds:new Set(),mods:new Set()};k.kinds.add(kind);if(mod)k.mods.add(mod)};
+ const cd=d('codes');if(cd)for(const k of ['stored','pending','permanent'])for(const c of cd[k]||[])put(c.code,k,c.from==='7E9'?'Transmission computer':'Engine computer');
+ for(const m of d('modules')||[])for(const c of m.codes||[])put(c.code,'module',DD.modName(m.id,car.id));
+ const codes=Object.values(seen),C=(...x)=>x.filter(c=>seen[c]),tag=c=>c+' ('+[...seen[c].kinds].map(k=>k==='module'?'in '+join([...seen[c].mods]):k).join(', ')+')';
+ const used=new Set(),use=a=>{a.forEach(c=>used.add(c));return a};
+
+ // --- misfire: Mode 06 counts and codes together ---
+ const mf=DD.misfires((d('mode06')||{}).rows||[]),cyls=car.rows.flatMap(r=>r.cyl).sort((a,b)=>a-b);
+ const cnt=c=>mf[c]?Math.max(mf[c].now||0,mf[c].avg||0):0,total=cyls.reduce((a,c)=>a+cnt(c),0),codeCyl=cyls.filter(c=>seen['P030'+c]);
+ const mcodes=use(C('P0300','P0316',...cyls.map(c=>'P030'+c)));
+ const top=[...cyls].sort((a,b)=>cnt(b)-cnt(a)),hot=cyls.filter(c=>codeCyl.includes(c)||(cnt(c)>=10&&cnt(c)>=total*0.15));
+ if(mcodes.length||hot.length){
+  const why=[];if(mcodes.length)why.push('Codes: '+join(mcodes.map(tag))+'.');
+  if(Object.keys(mf).length)why.push('Misfire counts by cylinder: '+cyls.filter(c=>mf[c]).map(c=>'#'+c+' = '+cnt(c)).join(', ')+'.');
+  const banks=[...new Set(hot.map(bankOf))];
+  if(hot.length===1){const c=hot[0],b=bankOf(c),easy=car.rows.find(r=>r.bank===2).cyl.filter(x=>x!==c)[0];
+   add('bad','Misfire','Cylinder '+c+' is misfiring',[...why,'One cylinder alone points to something only that cylinder has: its coil, plug, injector or valves.'],
+    [J?(b===2?'Swap coil '+c+' with coil '+easy+' (both are on the front bank, easy to reach). Drive, then read misfire counts again. If the misfire moves to '+easy+', the coil is bad.':'Cylinder '+c+' is on the rear bank under the intake manifold, so check what you can first: plug age, then injector pulse, then plan the coil and plug swap together.')
+      :'Swap coil '+c+' with a neighbor, drive, and read the counts again. If the misfire moves, the coil is bad.',
+     'If it stays, look at that spark plug, then the injector.',J&&b===2?LEAK:'If spark and fuel are good, do a compression or leak-down test on cylinder '+c+'.',...(J?['Listen for a tick at idle. A worn rocker arm or cam lobe on this engine can cause a one-cylinder misfire.']:[])],{cyl:hot});
+  }else if(hot.length>1&&banks.length===1){const b=banks[0];
+   add('bad','Misfire','Bank '+b+' is misfiring (cylinders '+join(hot)+')',[...why,'All of the misfires are on one side of the engine, so look for something that whole side shares.'],
+    ['Compare fuel trims on the two banks. If only bank '+b+' is off, look for an intake leak or exhaust leak on that side.','Check for cam timing codes and check the oil level and condition.',J&&b===2?LEAK:'Do a leak-down test on cylinders '+join(hot)+'.'],{cyl:hot});
+  }else add('bad','Misfire','Misfires are spread across the engine',[...why,'When no single cylinder stands out, the cause is usually something every cylinder shares.'],
+    ['Look at fuel trims first. Both banks lean means unmetered air or low fuel pressure.','Check plug age. Six old plugs look exactly like this.','Then check fuel pressure with a gauge, and the crank and cam sensor codes.'],{cyl:hot});
+  out[out.length-1].warn='If the check engine light is flashing, ease off and stop driving when safe. Raw fuel from a misfire can ruin the catalytic converter.';
+ }else if(total>0)add('info','Misfire','A few misfires were counted, none stand out',['Counts: '+cyls.filter(c=>cnt(c)).map(c=>'#'+c+' = '+cnt(c)).join(', ')+'. Small counts happen on healthy engines.'],['Read them again after a drive with the symptom. A cylinder that keeps growing is the one to chase.']);
+ else if(Object.keys(mf).length>=cyls.length)add('good','Misfire','No misfires counted on any cylinder',['The engine computer reports zero for all '+cyls.length+' cylinders, for this drive and the 10-drive average.']);
+
+ // --- fuel trims ---
+ const idle=d('idle'),rev=d('rev'),tr=(x,b)=>x&&has(x['stft'+b])&&has(x['ltft'+b])?x['stft'+b]+x['ltft'+b]:null;
+ const i1=tr(idle,1),i2=tr(idle,2),r1=tr(rev,1),r2=tr(rev,2),fcodes=use(C('P0171','P0172','P0174','P0175','P2096','P2097','P2098','P2099'));
+ if(has(i1)&&has(i2)){
+  const t='Idle fuel correction (short + long): bank 1 '+sg(i1)+'%, bank 2 '+sg(i2)+'%.',w=[t];if(has(r1)&&has(r2))w.push('At 2500 rpm: bank 1 '+sg(r1)+'%, bank 2 '+sg(r2)+'%.');if(fcodes.length)w.push('Codes: '+join(fcodes.map(tag))+'.');
+  const lean=(a,b)=>a>10&&b>10,better=has(r1)&&has(r2)&&i1-r1>5&&i2-r2>5;
+  if(lean(i1,i2)&&better)add('bad','Fuel','Vacuum leak likely',[...w,'Both banks need extra fuel at idle and much less with the engine revved. A leak matters most at idle, when little air is flowing.'],
+    ['Listen for a hiss. Check the PCV hose, brake booster hose and intake manifold gaskets.','With the engine idling, watch short trim on the Live screen while a helper pinches each vacuum hose. Trim falling back toward zero marks the leak.','A shop smoke test finds it for sure.']);
+  else if(lean(i1,i2))add('bad','Fuel','Engine is running lean on both banks',[...w,has(r1)?'It stays lean when revved, which fits low fuel pressure more than a small vacuum leak.':'The 2500 rpm test has not been run, so a vacuum leak and low fuel pressure still look the same.'],[has(r1)?'Check fuel pressure with a gauge.':'Run the vacuum leak test on the Tests screen.','Check for an exhaust leak ahead of the upstream O2 sensors.']);
+  else if(i1<-10&&i2<-10)add('watch','Fuel','Engine is running rich on both banks',w,['Check for a leaking injector or a purge valve stuck open (disconnect its hose at idle and watch trim).','Check the coolant temperature reading. An engine that thinks it is cold adds fuel.']);
+  else if(Math.abs(i1-i2)>=10){const b=Math.abs(i1)>Math.abs(i2)?1:2,v=b===1?i1:i2;add('watch','Fuel','Only bank '+b+' is running '+(v>0?'lean':'rich'),[...w,'The two sides share the fuel pump and air intake, so a one-sided difference comes from something on that side.'],
+    ['Look at the '+car.rows.find(r=>r.bank===b).where.toLowerCase()+'.',v>0?'Check for an intake gasket leak, an exhaust leak ahead of the O2 sensor, or a weak injector on that side.':'Check for a leaking injector or a failing upstream O2 sensor on that side.','A misfire also reads as lean, so fix any misfire first.'])}
+  else if(Math.max(Math.abs(i1),Math.abs(i2))>10)add('watch','Fuel','Fuel correction is a little high on one bank',w,['Read it again fully warm. Past 10% is worth chasing (general).']);
+  else add('good','Fuel','Fuel mixture is under control at idle',w);
+ }else if(fcodes.length)add('watch','Fuel','Fuel mixture codes',fcodes.map(c=>tag(c)+': '+(DD.CODES[c]||'')),['Run the vacuum leak test on the Tests screen to see which side and when.']);
+
+ // --- cam timing ---
+ const vv=use(C('P0010','P0011','P0012','P0013','P0014','P0015','P0016','P0017','P0018','P0019','P0020','P0021','P0022','P0023','P0024','P0025'));
+ if(vv.length)add('bad','Cam timing','Cam timing is off',vv.map(c=>tag(c)+': '+(DD.CODES[c]||'')),['Check the oil level and condition first. The cams are moved by oil pressure, so low, dirty or wrong oil sets these codes.','If the oil is right, test the cam oil control solenoid for that bank.','P0016 to P0019 that come back can mean a stretched timing chain.']);
+
+ // --- oil ---
+ const en=d('enh')||{},E=k=>en[k]&&en[k].ok?en[k].v:null,trust=d('map'),q=trust&&trust.compared?(trust.passed===trust.compared?'':' The cross-check did not fully match, so treat this number with care.'):' It has not been cross-checked on this car.';
+ const op=E('oilp'),svc=d('svc')||{},oc=use(C('P0520','P0521','P0522','P0523','P0524'));
+ if(oc.length)add('bad','Oil','Oil pressure code',oc.map(c=>tag(c)+': '+(DD.CODES[c]||'')),['Check the oil level now. If the oil light is on or the engine is knocking, shut it off.','Confirm with a mechanical gauge before replacing the sensor.']);
+ if(has(op)&&en.rpm>400){const lim=en.rpm<1100?10:25,w='Oil pressure reads '+R(op)+' psi at '+R(en.rpm)+' rpm'+(has(E('oilt'))?', oil '+R(E('oilt'))+' °F':'')+'.'+q;
+  if(op<lim)add('bad','Oil','Oil pressure looks low',w,['Shut the engine off and check the oil level.','Confirm with a mechanical gauge before driving far. About 10 psi hot at idle is the commonly quoted minimum (owner forums, not a manual).']);
+  else add('good','Oil','Oil pressure looks fine',w)}
+ if(has(svc.oillife)&&svc.oillife<=15)add('watch','Oil','Oil change is due',['The car reports '+R(svc.oillife)+'% oil life left.'],[J?'Change the oil and filter before chasing cam timing or tick noises. This engine uses oil pressure to move the cams.':'Change the oil and filter.']);
+
+ // --- temperatures ---
+ const ect=idle&&idle.ect,run=idle&&idle.run,tc=use(C('P0125','P0128','P0480'));
+ if(has(ect)&&ect>235)add('bad','Cooling','Engine is running hot',['Coolant is at '+R(ect)+' °F.'],['Stop and let it cool. Check the coolant level only when cold.','Check that the radiator fan runs.']);
+ else if(tc.length||(has(ect)&&ect<180&&run>1200))add('watch','Cooling','Engine is not getting fully warm',[...(has(ect)?['Coolant is '+R(ect)+' °F'+(run?' after '+R(run/60)+' minutes running.':'.')]:[]),...tc.map(c=>tag(c)+': '+(DD.CODES[c]||''))],['Check the coolant level when cold.','A thermostat stuck open is the usual cause.']);
+ else if(has(ect)&&ect>=190)add('good','Cooling','Engine is at normal temperature',['Coolant is '+R(ect)+' °F.']);
+ const wu=d('warm');if(wu){if(wu.secs>900)add('watch','Cooling','Engine warms up slowly',['Took '+R(wu.secs/60)+' minutes to go from '+R(wu.from)+' to '+R(wu.to)+' °F.'],['Check coolant level when cold, then suspect the thermostat. Very cold weather also slows this down.']);else add('good','Cooling','Engine warms up normally',['From '+R(wu.from)+' to '+R(wu.to)+' °F in '+R(wu.secs/60)+' minutes.'])}
+ const tt=E('ttemp')??E('ttemp2');if(has(tt)){if(tt>240)add('bad','Transmission','Transmission is running hot',['Fluid reads '+R(tt)+' °F.'+q],['Stop and let it cool in Park. Check the fluid level the way the manual says. Use ATF+4 only.']);else add('info','Transmission','Transmission fluid is '+R(tt)+' °F',['150 to 200 °F is typical after a drive (general).'+q])}
+ const tx=use(codes.map(c=>c.code).filter(c=>/^P0[789]/.test(c)||/^P1(7|8)/.test(c)));if(tx.length)add('bad','Transmission','Transmission codes',tx.map(c=>tag(c)+': '+(DD.CODES[c]||'look this one up')),['Check fluid level and color first. Low fluid causes many of these.','P0700 only says the transmission computer has its own code. Read all modules to see it.']);
+
+ // --- battery and charging ---
+ const bt=d('batt');if(bt){const w=[],bad=[];
+  if(has(bt.rest)){w.push('Resting: '+R(bt.rest,2)+' V.');if(bt.rest<12.2)bad.push('low at rest')}
+  if(has(bt.crank)){w.push('Lowest while cranking: '+R(bt.crank,2)+' V.');if(bt.crank<9.6)bad.push('drops too far while cranking')}
+  if(has(bt.charge)){w.push('Engine running: '+R(bt.charge,2)+' V.');if(bt.charge<13.2)bad.push('is not being charged well');if(bt.charge>15.1)bad.push('is being overcharged')}
+  if(bad.length)add('bad','Battery','Battery '+join(bad),w,['Clean and tighten the terminals first. On the Journey the battery sits inside the left front wheel well area, with jump posts under the hood.'].slice(J?0:1).concat(has(bt.charge)&&bt.charge<13.2?['With good connections, have the alternator tested.']:['Charge it fully, test again, and replace it if it still drops.']));
+  else if(w.length)add('good','Battery','Battery and charging look healthy',w)}
+
+ // --- network codes ---
+ const u=use(codes.map(c=>c.code).filter(c=>c[0]==='U'));if(u.length)add(u.length>2?'bad':'watch','Network','Modules have lost contact with each other',u.map(c=>tag(c)+(DD.CODES[c]?': '+DD.CODES[c]:'')),['A weak battery causes these more than anything else, so test the battery first.','If several point at one module, check that module\'s fuse, power and ground.']);
+
+ // --- catalyst, failed self tests ---
+ const cat=use(C('P0420','P0430'));if(cat.length)add('watch','Exhaust','Catalytic converter code',cat.map(c=>tag(c)+': '+DD.CODES[c]),['Fix any misfire or lean code first. They cause this code and can also kill a new converter.','Check for exhaust leaks near the O2 sensors.']);
+ const fails=((d('mode06')||{}).rows||[]).map(DD.m06).filter(r=>r.pass===false&&!(r.mid>=0xa1&&r.mid<=0xad));
+ if(fails.length)add('watch','Self tests',fails.length+' built-in test'+(fails.length>1?'s are':' is')+' outside its limits',fails.slice(0,6).map(r=>r.name+' ('+r.test+'): '+R(r.v,2)+' '+r.unit+', allowed '+R(r.lo,2)+' to '+R(r.hi,2)),['The engine computer has not always set a code yet. These are early warnings, so look at the parts named here.']);
+
+ // --- everything else ---
+ const rest=codes.filter(c=>!used.has(c.code));
+ const eng=rest.filter(c=>c.code[0]==='P'),oth=rest.filter(c=>c.code[0]!=='P');
+ if(eng.length)add('watch','Codes','Other engine codes',eng.map(c=>tag(c.code)+': '+(DD.CODES[c.code]||'no description here, look it up')),[]);
+ if(oth.length)add('watch','Codes','Codes in other modules',oth.map(c=>tag(c.code)+(DD.CODES[c.code]?': '+DD.CODES[c.code]:'')),['These rarely make an engine run badly. Deal with engine codes first.']);
+ const readE=cd&&(cd.stored||cd.pending),readM=(d('modules')||[]).some(m=>m.ok);
+ if(!codes.length&&(readE||readM))add('good','Codes','No trouble codes found',[readE?'Engine computer: none stored or pending.':(d('modules')).filter(m=>m.ok).length+' modules answered with no codes. '+d('modules').filter(m=>!m.ok).length+' did not answer, so those are unknown.']);
+
+ // --- readiness ---
+ const mon=d('monitors');if(mon){const nr=mon.list.filter(m=>!m.ready).map(m=>m.name);
+  if(nr.length&&(has(mon.clr)&&mon.clr<150||nr.length>=3))add('watch','Readiness','Codes may have been cleared recently',['Not finished yet: '+join(nr)+'.',...(has(mon.clr)?['Miles since codes were cleared: '+R(mon.clr)+'.']:[])],['A problem can be hiding until these finish. Drive a few days of mixed city and highway, then check again.']);
+  if(mon.mil&&!codes.length)add('watch','Codes','The check engine light is commanded on',['The engine computer says '+mon.count+' code'+(mon.count===1?'':'s')+' stored, but none could be read.'],['Read codes again.'])}
+
+ // --- idle quality and injector balance ---
+ if(idle&&has(idle.sd)&&idle.n>=20){if(idle.sd>35||idle.dips>2)add('watch','Idle','Idle is rough',['Average '+R(idle.rpm)+' rpm, wandering ±'+R(idle.sd)+' rpm, '+(idle.dips||0)+' dips over '+R(idle.secs)+' seconds.'],['Read misfire counts per cylinder next.']);else add('good','Idle','Idle speed is steady',['Average '+R(idle.rpm)+' rpm, ±'+R(idle.sd)+' rpm. A steady idle speed does not rule out a light misfire.'])}
+ const inj=[1,2,3,4].map(n=>E('inj'+n));if(inj.every(has)&&en.rpm>400&&en.rpm<1100){const m=inj.reduce((a,b)=>a+b)/4,o=inj.map((x,i)=>[i+1,(x-m)/m*100]).filter(x=>Math.abs(x[1])>15);if(m>0.5&&o.length)add('info','Fuel','Injector time differs between cylinders',[inj.map((x,i)=>'cyl '+(i+1)+': '+R(x,2)+' ms').join(', ')+'.'],['These are read one after another, so a small spread is normal. Repeat it. Cylinders 5 and 6 have no known reading.'])}
+
+ // --- what has not been looked at ---
+ const need=[['codes','Engine codes','either scanner'],['modules','Codes in all modules','Maddox'],['mode06','Misfire counts and self tests','ELM327'],['idle','Warm idle and fuel trims','either scanner'],['rev','Trims at 2500 rpm','either scanner'],['batt','Battery and charging','either scanner'],...(car.deep?[['enh','Oil pressure, oil and transmission temperature','ELM327']]:[]),['svc','Oil life and tires','Maddox']];
+ const unchecked=need.filter(([k])=>!s[k]&&!(k==='codes'&&readM)).map(([k,name,by])=>({k,name,by}));
+ const rank={bad:0,watch:1,info:2,good:3},w={Oil:0,Misfire:1,'Cam timing':2,Cooling:3,Network:4,Battery:5,Fuel:6};
+ out.sort((a,b)=>rank[a.sev]-rank[b.sev]||(w[a.area]??9)-(w[b.area]??9));
+ return {findings:out,unchecked,codes,misfire:mf,trims:{1:i1,2:i2}};
+};
+
+// Which checks to run first for a complaint. Tests are ids from the Tests screen.
+DD.SYMPTOMS=[
+ {id:'rough',label:'Rough or shaky idle',tests:['misfire','idle','vacuum'],look:'Plugs and coils, vacuum hoses, then valve train noise.'},
+ {id:'flash',label:'Check engine light flashing',tests:['misfire','checkup'],look:'Stop driving hard. A flashing light means misfires bad enough to damage the converter.'},
+ {id:'power',label:'Weak or hesitates',tests:['checkup','vacuum','misfire'],look:'Fuel trims under load, throttle codes, transmission codes.'},
+ {id:'tick',label:'Ticking noise',tests:['oil','misfire'],look:'Oil level first. Then rocker arms and cam lobes, a known wear point on this engine.'},
+ {id:'shift',label:'Hard or late shifts',tests:['trans','checkup'],look:'ATF+4 level and color. Codes P0700 to P0999.'},
+ {id:'start',label:'Slow or no start',tests:['battery','checkup'],look:'Battery terminals and voltage while cranking.'},
+ {id:'hot',label:'Runs hot or loses coolant',tests:['warmup','checkup'],look:'Oil filter housing and cooler in the engine valley, thermostat housing, radiator fan.'},
+ {id:'smell',label:'Burning oil smell',tests:['oil','checkup'],look:'Oil in the valley between the heads. The plastic oil filter housing is a known leak on this engine.'},
+ {id:'mpg',label:'Poor gas mileage',tests:['vacuum','warmup','checkup'],look:'Fuel trims, thermostat, tire pressure.'}];
+
+DD.report=(rec,res,when)=>{const t={bad:'FIX',watch:'WATCH',info:'NOTE',good:'OK'},car=DD.CARS[rec.car],L=['DODGE DIAGNOSTICS REPORT',car.name,when,''];
+ if(rec.symptoms&&rec.symptoms.length)L.push('Complaint: '+rec.symptoms.map(i=>DD.SYMPTOMS.find(s=>s.id===i)?.label).join(', '));if(rec.notes)L.push('Notes: '+rec.notes);if(rec.demo)L.push('DEMO DATA, NOT A REAL CAR');L.push('');
+ for(const f of res.findings){L.push('['+t[f.sev]+'] '+f.title);f.why.forEach(x=>L.push('  '+x));if(f.warn)L.push('  ! '+f.warn);f.next.forEach((x,i)=>L.push('  '+(i+1)+'. '+x));L.push('')}
+ if(res.unchecked.length){L.push('NOT CHECKED');res.unchecked.forEach(u=>L.push('  '+u.name+' (needs '+u.by+')'))}
+ L.push('','These are leads to check, not a verdict. No VIN is included.');return L.join('\n')};
+})();
+</script>
+<script>
+// A pretend Journey behind a pretend ELM327. Used by the demo and by the tests.
+// Deep-read replies use the byte layouts logged on a 2012 Journey 3.6 (OBDb). The values are made up.
+(function(){
+const DD=globalThis.DD=globalThis.DD||{};
+const h=(n,b=1)=>(Math.max(0,Math.round(n))>>>0).toString(16).toUpperCase().padStart(b*2,'0').slice(-b*2);
+const s16=n=>h((Math.round(n)+65536)&65535,2);
+DD.FAULTS={coil:'Bad coil on cylinder 4',vacuum:'Vacuum leak',head:'Cylinders 2, 4 and 6 misfiring',healthy:'Nothing wrong'};
+class SimCar{
+ constructor(o={}){Object.assign(this,{fault:'healthy',engine:true,ect:200,speed:0,rev:0,cyl:6,deep:true,t0:Date.now(),runFor:900},o)}
+ v(){const t=(Date.now()-this.t0)/1000,n=(k,a)=>Math.sin(t*k)*a+Math.sin(t*k*2.7+1)*a*.5,f=this.fault,on=this.engine;
+  const rough=f==='healthy'?4:f==='vacuum'?14:32,rpm=on?(this.rev?2500:this.speed?1750:f==='vacuum'?760:670)+n(1.9,rough):0;
+  const mis=f==='coil'?[1,2,0,214,1,3]:f==='head'?[2,96,1,143,0,88]:f==='vacuum'?[3,2,4,1,3,2]:[0,0,0,0,0,0];
+  const L=f==='vacuum'?(rpm>1800?[2,3]:[16,17]):f==='head'?[1,9]:f==='coil'?[2,7]:[1.5,2.3];
+  return {rpm,mis,ltft:L,stft:[n(1.1,2.2),n(1.3,2.2)],spd:this.speed*1.609,map:on?(this.rev?30:f==='vacuum'?46:35)+n(.8,1):98,ect:this.ect+n(.05,1),iat:88,amb:61,baro:98,tps:on?(this.rev?18:15):16,volt:on?14.1+n(.6,.05):12.5,o2:.45+Math.sin(t*4)*.35,o2d:.68+n(.3,.02),run:on?this.runFor+t:0,fuel:58,adv:on?14+n(1,3):5}}
+ bytes(p){const v=this.v(),c=f=>(f-32)/1.8,T=x=>h(128+x*1.28);
+  switch(p){case'01':{const m=this.fault==='coil'||this.fault==='head';return h((m?0x81:0))+'07E1'+(m?'00':'00')}
+   case'03':return (v.rpm?'02':'01')+'00';case'04':return h(v.rpm?66+v.map:0);case'05':return h(c(v.ect)+40);case'06':return T(v.stft[0]);case'07':return T(v.ltft[0]);case'08':return T(v.stft[1]);case'09':return T(v.ltft[1]);
+   case'0B':return h(v.map);case'0C':return h(v.rpm*4,2);case'0D':return h(v.spd);case'0E':return h((v.adv+64)*2);case'0F':return h(c(v.iat)+40);case'11':return h(v.tps*2.55);
+   case'14':case'18':return h(v.o2*200)+'80';case'15':case'19':return h(v.o2d*200)+'FF';case'1F':return h(v.run,2);case'21':return '0000';case'2E':return h(40);case'2F':return h(v.fuel*2.55);case'30':return '2C';case'31':return h(1250,2);
+   case'33':return h(v.baro);case'3C':case'3D':return h(v.rpm?5900:900,2);case'42':return h(v.volt*1000,2);case'43':return h(v.rpm?60:0,2);case'44':return h(32768,2);case'45':return h(5);case'46':return h(c(v.amb)+40);case'49':return h(36);case'4C':return h(38)}return null}
+ enh(req){if(!this.deep)return null;const v=this.v(),on=v.rpm>0,raw=f=>(f+83)/1.8,oil=on?Math.min(70,12+v.rpm/45):0;
+  const inj=on?(this.rev?2.6:2.1)*1000:0;
+  switch(req){case'22022A':return h(oil/.58);case'212D':return 'FFFFFFFFFF3E27'+h(raw(this.ect-4))+'FF'.repeat(3)+'22'+'00'.repeat(104);
+   case'22069F':return h((this.ect-6-32)/1.8+64);case'22B010':case'2118':return h((this.ect-46)*64,2)+(req==='2118'?'04':'');case'2117':return h(660*.12*10,2)+h(on?120:0)+'7587';case'22B028':return s16(this.speed?4:on?18:0);
+   case'220234':return h(inj,4);case'220235':return h(inj*1.03,4);case'220236':return h(inj*.98,4);case'220237':return h(inj*1.04,4);case'2206C2':return s16(-52);case'2201A9':return h(.5*13107,2);case'2201AA':return h(.47*13107,2);
+   case'220944':return s16(on?6100:0);case'220329':return h(90);case'22043B':return h(60000/8.192,2);case'22011D':return h((v.ect-32)/1.8+64);case'220174':return h(v.map*5,2);case'220109':return h(v.baro*5,2);case'220127':return h(raw(v.amb))}return null}
+ // Returns [{id, hex}] for one OBD request, or a refusal.
+ reply(cmd,to){const S=cmd.slice(0,2),r=[];
+  if(S==='01'){const ps=cmd.slice(2).match(/../g);let o='';for(const p of ps){const n=parseInt(p,16);if(n%32===0){const b=[0,0,0,0];for(let i=1;i<=32;i++){const x=h(n+i);if((this.bytes(x)!=null)||(i===32&&n<0x40))b[(i-1)>>3]|=0x80>>((i-1)&7)}o+=p+b.map(x=>h(x)).join('');continue}const d=this.bytes(p);if(d!=null)o+=p+d}
+   if(o)r.push({id:'7E8',hex:'41'+o});if(to==='7DF'&&cmd==='0100')r.push({id:'7E9',hex:'410080000000'});return r}
+  const code=this.fault==='coil'?['0304','0300']:this.fault==='head'?['0300','0302','0306']:[];
+  if(cmd==='03'){r.push({id:'7E8',hex:'43'+h(code.length)+code.join('')});if(to==='7DF')r.push({id:'7E9',hex:'4300'});return r}
+  if(cmd==='07')return [{id:'7E8',hex:this.fault==='vacuum'?'470201710174':'4700'}];if(cmd==='0A')return [{id:'7E8',hex:'4A'+h(code.length)+code.join('')}];
+  if(cmd==='020200')return [{id:'7E8',hex:'420200'+(code[0]||'0000')}];if(S==='02'){const d=this.bytes(cmd.slice(2,4));return d?[{id:'7E8',hex:'42'+cmd.slice(2,4)+'00'+d}]:[]}
+  if(cmd==='0904')return [{id:'7E8',hex:'490401'+[...'DEMO0CAL00000000'].map(c=>h(c.charCodeAt(0))).join('')}];
+  if(S==='06'){const m=parseInt(cmd.slice(2),16),mids=[1,2,5,6,0x21,0x22,0x3b,...Array.from({length:this.cyl+1},(_,i)=>0xa1+i)];
+   if(m%32===0){const b=[0,0,0,0];for(let i=1;i<=32;i++)if(mids.includes(m+i)||(i===32&&mids.some(x=>x>m+32)))b[(i-1)>>3]|=0x80>>((i-1)&7);return [{id:'7E8',hex:'46'+h(m)+b.map(x=>h(x)).join('')}]}
+   if(!mids.includes(m))return [];const mm=h(m),mis=this.v().mis;
+   if(m>=0xa1){const n=m===0xa1?mis.reduce((a,b)=>a+b):mis[m-0xa2]||0;return [{id:'7E8',hex:'46'+mm+'0B24'+h(n*.7,2)+'0000FFFF'+mm+'0C24'+h(n,2)+'0000FFFF'}]}
+   if(m===0x21||m===0x22)return [{id:'7E8',hex:'46'+mm+'811E'+h(9000,2)+'0000'+h(23000,2)}];if(m===0x3b)return [{id:'7E8',hex:'46'+mm+'82FE'+h(160,2)+'0000'+h(1200,2)}];
+   return [{id:'7E8',hex:'46'+mm+'070B'+h(90,2)+'0000'+h(300,2)+mm+'080B'+h(810,2)+h(600,2)+'FFFF'}]}
+  if(S==='21'||S==='22'){const d=this.enh(cmd);return [{id:'7E8',hex:d==null?'7F'+S+'31':h(parseInt(S,16)+64)+cmd.slice(2)+d}]}
+  return []}
+}
+// quirks: noHeaders, noTarget (ATSH says OK but does nothing), noMulti (long replies cut), oneTry (rejects several PIDs), autoFail, drop (share of replies lost)
+class SimELM{
+ constructor(car,quirks={}){this.car=car;this.k=quirks;this.name='Demo scanner';this.H=false;this.to='7DF';this.mode='fast';this.sent=[];this.proto=false}
+ modes(){return ['fast']}
+ async open(){} async close(){this.closed=true}
+ async write(b){const cmd=new TextDecoder().decode(b).trim();if(!cmd)return;this.sent.push(cmd);const r=this.answer(cmd);if(this.k.drop&&Math.random()<this.k.drop)return;
+  setTimeout(()=>{if(this.closed)return;const o=new TextEncoder().encode(r.join('\r')+'\r\r>');for(let i=0;i<o.length;i+=20)this.onData(o.slice(i,i+20))},this.k.ms??18)}
+ answer(c){const k=this.k;
+  if(c==='ATI')return ['ELM327 v1.5'];if(c==='ATRV')return [this.car.v().volt.toFixed(1)+'V'];if(c==='ATDPN')return ['A6'];if(c==='AT@1'||c==='STI')return ['?'];
+  if(c==='ATH1'){if(k.noHeaders)return ['?'];this.H=true;return ['OK']}if(c==='ATH0'){this.H=false;return ['OK']}if(c==='ATSP6'){this.proto=true;return ['OK']}
+  if(c.startsWith('ATSH')){if(k.refuseTarget)return ['?'];if(!k.noTarget)this.to=c.slice(4);return ['OK']}if(c.startsWith('AT'))return ['OK'];
+  if(k.autoFail&&!this.proto)return ['UNABLE TO CONNECT'];if(k.oneTry&&/^01.{4,}/.test(c))return ['NO DATA'];
+  const rs=this.car.reply(c,this.to);if(!rs.length)return ['NO DATA'];const out=[];if(c==='0100'&&k.lateTcm)rs.reverse();
+  for(const r of rs){const b=r.hex.match(/../g);
+   if(b.length<=7){out.push(this.H?r.id+h(b.length)+[...b,...Array(7-b.length).fill('00')].join(''):b.join(''));continue}
+   const fr=[b.slice(0,6)];for(let i=6;i<b.length;i+=7)fr.push(b.slice(i,i+7));const last=fr[fr.length-1];while(last.length<7)last.push('00');if(k.noMulti)fr.length=1;
+   if(this.H)fr.forEach((f,i)=>out.push(r.id+(i?'2'+(i&15).toString(16).toUpperCase():'1'+b.length.toString(16).toUpperCase().padStart(3,'0'))+f.join('')));
+   else{out.push(b.length.toString(16).toUpperCase().padStart(3,'0'));fr.forEach((f,i)=>out.push((i&15).toString(16).toUpperCase()+':'+f.join('')))}}
+  return out}
+}
+Object.assign(DD,{SimCar,SimELM});
+})();
+</script>
+<script>
+// Dodge Diagnostics: screens, tests, live loop and recordings. Adapters live in proto.js, findings in rules.js.
+{
+const D=globalThis.DD,$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const VERSION='1.0.0';
+const ls={get(k,d){try{const v=localStorage.getItem('dd.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('dd.'+k,JSON.stringify(v));return true}catch(e){return false}}};
+const when=t=>new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const ago=t=>{const m=(Date.now()-t)/60000;return m<2?'just now':m<60?Math.round(m)+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'};
+const mean=a=>a.reduce((x,y)=>x+y,0)/a.length,med=a=>[...a].sort((x,y)=>x-y)[a.length>>1],sd=a=>{const m=mean(a);return Math.sqrt(mean(a.map(x=>(x-m)**2)))};
+const set=Object.assign({car:'journey',record:true,hint:'auto',pins:['rpm','ect','stft1','stft2'],deep:[]},ls.get('set',{}));const saveSet=()=>ls.set('set',set);
+if(!D.CARS[set.car])set.car='journey';
+const st={view:'home',a:null,sup:new Set(),vals:{},ts:{},hist:{},log:[],busy:null,demo:null,rec:null,sess:null};
+const car=()=>D.CARS[set.car];
+const recKey=()=>st.demo?'demo':'rec.'+set.car;
+const blank=()=>({car:set.car,sec:{},symptoms:[],notes:'',trust:{},hist:[]});
+let rec=Object.assign(blank(),ls.get('rec.'+set.car,{}));
+const saveRec=()=>{if(st.demo)return;if(!ls.set(recKey(),rec))toast('This browser would not save the results')};
+const put=(k,data)=>{rec.sec[k]={at:Date.now(),by:st.a?st.a.label:'',data};saveRec()};
+const log=m=>{st.log.push(new Date().toLocaleTimeString()+'  '+m);if(st.log.length>800)st.log.shift();const el=$('#log');if(el)el.textContent=st.log.slice(-200).join('\n')};
+let tto;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tto);tto=setTimeout(()=>t.classList.remove('on'),3200)}
+
+// ---------- connection ----------
+let connecting=false;
+async function connect(kind,demoFault){
+ if(connecting)return;if(st.a)await disconnect();connecting=true;let t;
+ try{
+  if(kind==='demo'){st.demo=demoFault||'coil';rec=blank();rec.demo=true;t=new D.SimELM(new D.SimCar({fault:st.demo,cyl:car().cyl,deep:car().deep}),{ms:25})}
+  else{if(!D.BLE.ok())throw new Error(self!==top?'Bluetooth is blocked inside this preview. Open the app in its own Chrome tab.':'This browser has no Bluetooth. Use Chrome on Android, or Chrome on a Mac or PC.');t=new D.BLE()}
+  pill('Connecting');await t.open(log);
+  const a=await D.detect(t,log,st.demo?'elm':set.hint==='auto'?null:set.hint);pill('Finding the car');
+  const {sup,info}=await a.init();st.a=a;st.sup=sup;st.info=info;st.vals={};st.ts={};st.hist={};
+  t.onDrop=()=>dropped(a);wake();startLive();if(set.record&&!st.demo)recStart();log('Connected: '+info.adapter);toast(st.demo?'Demo running. These numbers are made up.':'Connected to the car');
+ }catch(e){log('Could not connect: '+e.message);if(t&&t.close)try{await t.close()}catch(x){}st.a=null;if(st.demo){st.demo=null;loadRec()}if(e.name!=='NotFoundError')fail(e.message)}
+ connecting=false;draw();
+}
+function loadRec(){rec=Object.assign(blank(),ls.get('rec.'+set.car,{}))}
+async function disconnect(){const a=st.a;if(!a)return;if(st.busy)st.busy.stop=true;await stopLive();st.a=null;await recStop();try{await a.close()}catch(e){}if(st.demo){st.demo=null;loadRec()}lock&&lock.release&&lock.release().catch(()=>{});log('Disconnected');draw()}
+async function dropped(a){if(st.a!==a)return;log('Bluetooth link dropped');mark('Link dropped');if(st.busy)st.busy.stop=true;await stopLive();
+ for(let i=1;i<=5&&st.a===a;i++){pill('Reconnecting '+i+' of 5');try{await a.t.relink();const r=await a.init();st.sup=r.sup;a.on=false;startLive();mark('Link restored');toast('Reconnected');draw();return}catch(e){log('Reconnect '+i+': '+e.message);await D.sleep(1500*i)}}
+ if(st.a===a){st.a=null;await recStop();draw();fail('Lost the scanner. The recording up to that point is saved.')}}
+let lock=null;async function wake(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(st.a)wake()}else flush()});
+function pill(txt){const p=$('#conn');p.textContent=txt||(st.demo&&st.a?'Demo':st.a?st.a.label+' connected':'Not connected');p.className='pill'+(st.a?st.demo?' demo':' on':'')}
+
+// ---------- live data ----------
+const fresh=(k,ms=8000)=>st.ts[k]&&Date.now()-st.ts[k]<ms;
+function sample(k,v,at=Date.now()){st.vals[k]=v;st.ts[k]=at;if(typeof v==='number'){const h=st.hist[k]=st.hist[k]||[];h.push([at,v]);if(h.length>900)h.splice(0,100)}if(st.sess){st.sess.rows.push([at-st.sess.at,k,typeof v==='number'?+v.toFixed(3):v]);st.dirty=true}}
+const take=o=>{for(const p in o){const d=D.byPid[p];if(d)sample(d.key,d.f(...o[p]))}};
+const FAST=['0C','0D','0B','06','08','11'];
+const trusted=k=>!!rec.trust[k];
+const canDeep=k=>st.a&&st.a.kind==='elm'&&st.a.canTarget&&car().deep&&(D.BY[k].long?st.a.canMulti!==false||!st.a.checked:true);
+let live=null;
+function startLive(){if(live||!st.a)return;const L=live={stop:false};L.done=(async()=>{const a=st.a;let turn=0,deepTurn=0,miss=0;
+ while(!L.stop&&st.a===a){
+  const have=D.PIDS.map(p=>p.pid).filter(p=>st.sup.has(p)),pin=set.pins.map(k=>D.BY[k]?.pid).filter(p=>have.includes(p));
+  const fast=[...new Set([...FAST.filter(p=>have.includes(p)),...pin])],slow=have.filter(p=>!fast.includes(p));
+  try{
+   if(a.kind==='innova'){
+    const n=8-Math.min(5,fast.length),f=fast.slice(0,5),rest=[...fast.slice(5),...slow],s=[];for(let i=0;i<n&&rest.length;i++)s.push(rest[(turn*n+i)%rest.length]);
+    await a.stream([...new Set([...f,...s])],(p,d)=>{const x=D.byPid[p];if(x&&d.length>=x.bytes)sample(x.key,x.f(...d))});
+    for(let i=0;i<30&&!L.stop;i++)await D.sleep(120);await a.unstream();if(turn%3===0)sample('plug',await a.volts());
+   }else{
+    const n=a.multiPid?6:2;take(await a.pids(fast));const s=[];for(let i=0;i<Math.min(n,slow.length);i++)s.push(slow[(turn*n+i)%slow.length]);if(s.length)take(await a.pids(s));
+    const dk=set.deep.filter(canDeep);if(dk.length){const k=dk[deepTurn++%dk.length];if(st.vals.spd===0||trusted(k)){const r=await a.enh(D.BY[k]);if(r.ok)sample(k,r.v);else st.vals[k]=null}}
+    if(turn%12===0)sample('plug',await a.volts());
+   }miss=0;
+  }catch(e){if(L.stop)break;log('Live data: '+e.message);if(++miss===6){log('Six failures in a row. Pausing 5 seconds.');mark('Readings paused');await D.sleep(5000);miss=0}else await D.sleep(300)}
+  turn++;await D.sleep(st.demo?120:5)}
+ if(a.kind==='innova')await a.unstream().catch(()=>{});
+ })();L.done.catch(e=>log('Live stopped: '+e.message))}
+async function stopLive(){const L=live;if(!L)return;L.stop=true;await L.done.catch(()=>{});if(live===L)live=null}
+
+// ---------- recordings (kept in this browser) ----------
+const db=(()=>{let p;return()=>p=p||new Promise((ok,no)=>{const r=indexedDB.open('dodge-diagnostics',1);r.onupgradeneeded=()=>r.result.createObjectStore('s',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})})();
+const dbq=async(m,f)=>{const d=await db();return new Promise((ok,no)=>{const tx=d.transaction('s',m),q=f(tx.objectStore('s'));tx.oncomplete=()=>ok(q&&q.result);tx.onerror=tx.onabort=()=>no(tx.error)})};
+function recStart(){if(st.sess)return;st.sess={id:'r'+Date.now(),at:Date.now(),car:set.car,by:st.a.label,demo:!!st.demo,rows:[],marks:[]};log('Recording started')}
+async function flush(){const s=st.sess;if(!s||!st.dirty)return;st.dirty=false;s.end=Date.now();try{await dbq('readwrite',o=>o.put(s));st.saveErr=0}catch(e){st.dirty=true;if(!st.saveErr){st.saveErr=1;log('Recording not saved: '+e.message);toast('Recording is not saving. Free up phone storage.')}}}
+async function recStop(){const s=st.sess;if(!s)return;await flush();st.sess=null;log('Recording saved: '+s.rows.length+' readings')}
+function mark(t){if(st.sess){st.sess.marks.push([Date.now()-st.sess.at,t]);st.dirty=true}}
+setInterval(flush,10000);
+async function save(name,text,type){if(self!==top){await copy(text);toast('Downloads are blocked in this preview, so it was copied instead');return}const f=new File([text],name,{type});
+ if(navigator.canShare&&/Android|iPhone/i.test(navigator.userAgent)&&navigator.canShare({files:[f]}))try{await navigator.share({files:[f],title:name});return}catch(e){if(e.name==='AbortError')return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+const fname=(s,x)=>'dodge-'+(s.demo?'DEMO-':'')+s.car+'-'+new Date(s.at).toISOString().slice(0,16).replace(/[:T]/g,'-')+x;
+const csvOf=s=>['seconds,reading,value,unit',...s.rows.map(([t,k,v])=>(t/1000).toFixed(2)+',"'+(D.BY[k]?.label||k)+'",'+v+','+(D.BY[k]?.unit||'')),...s.marks.map(([t,m])=>(t/1000).toFixed(2)+',"MARK","'+m.replace(/"/g,"'")+'",')].join('\n');
+
+// ---------- test runner ----------
+class Stop extends Error{}
+async function run(id){
+ const T=TESTS.find(t=>t.id===id);if(!st.a){toast('Connect a scanner first, or start the demo');return}if(st.busy)return;
+ if(T.needs&&T.needs!==st.a.kind)return fail(T.name+' needs the '+(T.needs==='elm'?'ELM327 (Walmart) scanner':'Maddox scanner')+'. You are on the '+st.a.label+'.');
+ const J=st.busy={stop:false},steps=[];
+ $('#sheetBody').innerHTML='<h2>'+esc(T.name)+'</h2><p class="soft">'+esc(T.when)+'</p><div class="cue" id="cue" aria-live="polite"></div><progress id="prog" max="1" value="0"></progress><ul class="steps" id="steps"></ul><div id="res"></div><div class="row" style="margin-top:14px"><button class="stop" id="jstop">Stop</button></div>';
+ $('#sheet').showModal();const drawS=()=>{$('#steps').innerHTML=steps.map(s=>'<li class="'+s.c+'">'+esc(s.t)+(s.d?' <span class="soft">'+esc(s.d)+'</span>':'')+'</li>').join('')};
+ const c={a:st.a,J,cue:t=>{$('#cue').textContent=t},prog:x=>{$('#prog').value=x},check(){if(J.stop)throw new Stop('Stopped')},
+  async step(t,f){c.check();const s={t,c:'run'};steps.push(s);drawS();try{const r=await f();s.c='ok';s.d=typeof r==='string'?r:'';drawS();return r}catch(e){if(e instanceof Stop){s.c='no';s.d='stopped';drawS();throw e}s.c='no';s.d=e.message;log(t+': '+e.message);drawS();return null}},
+  html:h=>{$('#res').innerHTML=h}};
+ $('#jstop').onclick=()=>{if(J.done)$('#sheet').close();else{J.stop=true;$('#jstop').textContent='Stopping'}};
+ mark('Test: '+T.name);await stopLive();let msg='Done';
+ try{await T.run(c)}catch(e){msg=e instanceof Stop?'Stopped':e.message;log(T.name+': '+e.message)}
+ J.done=true;st.busy=null;startLive();if($('#cue')){c.cue(msg);c.prog(1);$('#jstop').textContent='Close';$('#jstop').className='go'}draw();
+}
+$('#sheet').addEventListener('cancel',e=>{if(st.busy){e.preventDefault();st.busy.stop=true}});
+function fail(m){$('#sheetBody').innerHTML='<h2>That did not work</h2><p>'+esc(m)+'</p><div class="row" style="margin-top:16px"><button class="go" id="x">Close</button></div>';if(!$('#sheet').open)$('#sheet').showModal();$('#x').onclick=()=>$('#sheet').close()}
+const P=k=>D.BY[k].pid;
+async function read(c,keys){const o=await c.a.pids(keys.map(P).filter(p=>st.sup.has(p)));take(o);const r={};for(const k of keys){const d=o[P(k)];if(d)r[k]=D.BY[k].f(...d)}return r}
+async function parked(c,{running,warm}={}){const r=await read(c,['rpm','spd','ect','run']);
+ if(r.spd==null)throw new Error('Road speed did not answer, so this will not run. Try again.');if(r.spd>0)throw new Error('The car is moving. Park first.');
+ if(running&&!(r.rpm>400))throw new Error('Start the engine, then run this again.');if(running===false&&r.rpm>0)throw new Error('Turn the engine off and leave the key in RUN.');
+ if(warm&&!(r.ect>=165))throw new Error('Warm the engine up first. Coolant is '+(r.ect==null?'unknown':Math.round(r.ect)+' °F')+' and this needs 165 °F.');return r}
+// Collects averages for a while. ok() can hold off counting until the engine is in the right range.
+async function collect(c,secs,ok,cue){
+ const got={},add=(k,v)=>{(got[k]=got[k]||[]).push(v)},main=['rpm','map','stft1','ltft1','stft2','ltft2'],side=['spd','ect','run','volt'];let good=0,last=Date.now(),t0=last,n=0;const lim=(secs+60)*1000;
+ const fastRpm=[];if(c.a.kind==='innova'&&!ok){const e=Date.now()+secs*350;while(Date.now()<e){c.check();const r=await c.a.rpm();if(r>200)fastRpm.push(r);c.cue(cue||'Hold steady');c.prog((Date.now()-t0)/(secs*1000));await D.sleep(60)}good=secs*.35;last=Date.now();
+  await c.a.stream([...main,'spd','ect'].map(P).filter(p=>st.sup.has(p)),(p,d)=>{const x=D.byPid[p];if(x&&d.length>=x.bytes){const v=x.f(...d);sample(x.key,v);add(x.key,v)}})}
+ try{while(good<secs){c.check();if(Date.now()-t0>lim)throw new Error('Ran out of time waiting for the right engine speed.');let r;
+  if(c.a.kind==='innova'&&!ok){await D.sleep(300);r={rpm:st.vals.rpm,spd:st.vals.spd}}else r=await read(c,n%6?main:[...main,...side]);n++;
+  if(r.spd>0)throw new Error('The car started moving, so the test stopped.');const now=Date.now(),dt=(now-last)/1000;last=now;
+  if(!ok||ok(r.rpm)){good+=dt;if(!(c.a.kind==='innova'&&!ok))for(const k in r)add(k,r[k]);c.cue(cue||'Hold steady')}else c.cue(ok.say(r.rpm));c.prog(good/secs)}}finally{if(c.a.kind==='innova')await c.a.unstream()}
+ const o={secs:Math.round(secs)};for(const k in got)if(typeof got[k][0]==='number')o[k]=+mean(got[k]).toFixed(2);const rp=fastRpm.length>20?fastRpm:got.rpm||[];
+ if(!rp.length)throw new Error('Engine speed did not answer.');o.n=rp.length;o.rpm=mean(rp);o.sd=sd(rp);const m=med(rp);let low=false;o.dips=rp.reduce((a,x)=>{const d=x<m-120,z=a+(d&&!low?1:0);low=d;return z},0);
+ if(o.run==null&&c.a.kind==='innova'){const r=await read(c,['run']).catch(()=>({}));if(r.run!=null)o.run=r.run}return o}
+async function deep(c,keys){const out={};await parked(c);const r=await read(c,['rpm']);out.rpm=r.rpm;let i=0;for(const k of keys){c.check();if(!canDeep(k)){out[k]={ok:false,err:'this scanner can not ask for it'};continue}const x=await c.a.enh(D.BY[k]).catch(e=>({ok:false,err:e.message}));if(x.ok)sample(k,x.v);out[k]=x.ok?{ok:true,v:+x.v.toFixed(3)}:x;c.prog(++i/keys.length)}return out}
+// Compares deep readings with their standard twins. If they agree, this car uses the same ID map as the logged cars.
+async function crossCheck(c){const tw=D.ENH.filter(e=>e.twin&&st.sup.has(P(e.twin))),rows=[];for(const e of tw){c.check();const a=await read(c,[e.twin]),b=await c.a.enh(e).catch(()=>({ok:false})),z=await read(c,[e.twin]);if(!b.ok||a[e.twin]==null)continue;const s=mean([a[e.twin],z[e.twin]??a[e.twin]]);rows.push({key:e.key,name:D.BY[e.twin].label,std:+s.toFixed(1),deep:+b.v.toFixed(1),unit:e.unit,ok:Math.abs(s-b.v)<=e.tol})}
+ const m={compared:rows.length,passed:rows.filter(r=>r.ok).length,rows};put('map',m);rows.filter(r=>r.ok).forEach(r=>rec.trust[r.key]={at:Date.now(),how:'matches the standard reading'});saveRec();return m}
+const tbl=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map((x,i)=>'<td'+(i?' class="num"':'')+'>'+(x&&x.h!==undefined?x.h:esc(x))+'</td>').join('')+'</tr>').join('')+'</table>';
+const yes=(b,a='OK',n='No')=>({h:'<b class="'+(b?'t-good':'t-bad')+'">'+(b?a:n)+'</b>'});
+const deepTbl=(o,keys)=>tbl(['Reading','Value'],keys.filter(k=>o[k]).map(k=>[D.BY[k].label,o[k].ok?D.fmt(D.BY[k],o[k].v)+' '+D.BY[k].unit:o[k].err]));
+const DEEP=['oilp','oilt','vvtt','ttemp','ttemp2','linep','slip','inj1','inj2','inj3','inj4','cam1','knock1','knock2','booster','achi','odo'];
+
+async function doMisfire(c){const prev=rec.hist.filter(h=>h.mf).slice(-1)[0];const r=await c.a.mode06((m,all)=>{c.check();c.cue(D.midName(m));c.prog(all.indexOf(m)/all.length)});if(!r.rows.length)throw new Error('This car or scanner did not return any test results.');put('mode06',r);
+ const mf=D.misfires(r.rows);if(Object.keys(mf).length){rec.hist.push({at:Date.now(),mf});rec.hist=rec.hist.slice(-40);saveRec()}return {r,mf,prev}}
+async function doMonitors(c){const o=await c.a.pids(['01',...['clrdist','warmups'].map(P).filter(p=>st.sup.has(p))]),m=D.parseMonitors(o['01']);if(!m)throw new Error('no answer');if(o['31'])m.clr=D.BY.clrdist.f(...o['31']);if(o['30'])m.warm=o['30'][0];put('monitors',m);return m.mil?'Check engine light is ON':'Check engine light is off'}
+async function doCodes(c){const r=await c.a.codes();if(!r.stored&&!r.pending)throw new Error('no answer');put('codes',r);const n=(r.stored||[]).length+(r.pending||[]).length;if((r.stored||[]).length){const f=await c.a.freeze();if(f)put('freeze',f)}else delete rec.sec.freeze;saveRec();return n?n+' found':'none'}
+async function doModules(c){const f=(i,n,m)=>{f.stop=c.J.stop;c.cue(D.modName(m.id,set.car));c.prog(i/n)};const m=await c.a.modules(f);c.check();put('modules',m);return m.filter(x=>x.ok).length+' of '+m.length+' answered'}
+async function doService(c){const o={},r=await read(c,['rpm','spd']);if(r.spd!==0)throw new Error('Park first.');for(const s of D.SERVICE){c.check();c.cue(s.label);if(s.key==='svctt'){if(!(r.rpm>400))continue;await c.a.probe();await c.a.hello()}const raw=await c.a.service(s.id).catch(()=>null);if(raw==null)continue;const v=s.f(raw);if(v>=s.lo&&v<=s.hi)o[s.key]=+v.toFixed(1)}if(!Object.keys(o).length)throw new Error('nothing answered');put('svc',o);return Object.keys(o).length+' answered'}
+async function doAdapter(c){const q=await c.a.qualify();st.a.checked=true;rec.adapter=q;saveRec();return q}
+
+const TESTS=[
+{id:'checkup',name:'Full check-up',time:'2 to 6 min',when:'Parked, key in RUN. Best with the engine warm and idling.',how:'Runs everything this scanner can do, then ranks what it found.',async run(c){
+  await parked(c);const elm=c.a.kind==='elm';if(elm){await c.step('Scanner check',async()=>{const q=await doAdapter(c);return q.deep?'can do deep reads':'basic readings only'});await c.step('Engine codes',()=>doCodes(c))}
+  await c.step('Self-test status',()=>doMonitors(c));if(!elm)await c.step('Codes in every module',()=>doModules(c));
+  await c.step('Warm idle and fuel trims',async()=>{await parked(c,{running:true,warm:true});const o=await collect(c,20,null,'Let it idle');put('idle',o);const b=(rec.sec.batt&&rec.sec.batt.data)||{};put('batt',{...b,charge:o.volt??await c.a.volts()});return Math.round(o.rpm)+' rpm'});
+  if(elm){await c.step('Misfire counts and self tests',async()=>{const {r}=await doMisfire(c);return r.rows.length+' results'});if(car().deep&&c.a.canTarget){await c.step('Cross-check of deep readings',async()=>{const m=await crossCheck(c);if(!m.compared)throw new Error('no matching readings');return m.passed+' of '+m.compared+' match'});await c.step('Oil, transmission and cylinder readings',async()=>{const o=await deep(c,DEEP);put('enh',o);return DEEP.filter(k=>o[k].ok).length+' of '+DEEP.length+' answered'})}}
+  else await c.step('Oil life and tires',()=>doService(c));
+  const f=D.diagnose(rec).findings.filter(x=>x.sev==='bad'||x.sev==='watch');c.html('<h3>'+(f.length?'Look at first: '+esc(f[0].title):'Nothing stood out in what could be read')+'</h3><p class="soft">Close this to see the full list on Home.</p>');go('home')}},
+{id:'misfire',name:'Misfire counts',needs:'elm',time:'30 s',when:'Parked, key in RUN. Most useful right after a drive with the problem.',how:'Reads how many times each cylinder has misfired. Run it before and after a coil swap to see if the misfire moved.',async run(c){await parked(c);const {mf,prev}=await doMisfire(c),cs=Object.keys(mf);
+  c.html(cs.length?tbl(['Cylinder','This drive','10-drive avg',...(prev?['Last time']:[])],cs.map(k=>[k,mf[k].now??'–',mf[k].avg??'–',...(prev?[prev.mf[k]?.now??'–']:[])]))+(prev?'<p class="small soft">Last time: '+esc(when(prev.at))+'</p>':''):'<p>This engine computer does not report misfires by cylinder.</p>')}},
+{id:'idle',name:'Idle quality',time:'1 min',when:'Parked, engine warm and idling, A/C off, foot off the gas.',how:'Measures how steady the idle is, plus fuel trims on both banks.',async run(c){await parked(c,{running:true,warm:true});const o=await collect(c,60,null,'Let it idle. Hands off.');put('idle',o);c.html(tbl(['Reading','Value'],[['Average idle',Math.round(o.rpm)+' rpm'],['Wander','±'+o.sd.toFixed(0)+' rpm'],['Dips over 120 rpm',o.dips],['Total trim, bank 1',((o.stft1??NaN)+(o.ltft1??NaN)).toFixed(1)+' %'],['Total trim, bank 2',((o.stft2??NaN)+(o.ltft2??NaN)).toFixed(1)+' %']]))}},
+{id:'vacuum',name:'Vacuum leak test',time:'2 min',when:'Parked in Park, parking brake on, engine warm.',how:'Compares fuel trims at idle and at 2500 rpm. A vacuum leak is worst at idle.',async run(c){await parked(c,{running:true,warm:true});const i=await collect(c,30,null,'Let it idle');put('idle',i);if(st.demo)c.a.t.car.rev=1;try{const ok=r=>r>=2200&&r<=2900;ok.say=r=>r<2200?'Press the gas a little: '+Math.round(r)+' rpm, need 2500':'Ease off: '+Math.round(r)+' rpm, need 2500';const v=await collect(c,20,ok,'Good, hold it there');put('rev',v);
+   const s=(o,b)=>((o['stft'+b]??NaN)+(o['ltft'+b]??NaN)).toFixed(1)+' %';c.html(tbl(['Total trim','Idle','2500 rpm'],[['Bank 1',s(i,1),s(v,1)],['Bank 2',s(i,2),s(v,2)]])+'<p class="soft small">You can let off the gas.</p>')}finally{if(st.demo&&c.a.t.car)c.a.t.car.rev=0}}},
+{id:'oil',name:'Oil pressure',needs:'elm',time:'1 min',when:'Parked, engine warm and idling.',how:'Reads oil pressure and temperature at idle, then at 2000 rpm. Pressure should rise with speed.',async run(c){await parked(c,{running:true});const m=await crossCheck(c),keys=['oilp','oilt','vvtt'];c.cue('Reading at idle');const a=await deep(c,keys);put('enh',{...(rec.sec.enh&&rec.sec.enh.data),...a});if(!a.oilp.ok)throw new Error('Oil pressure: '+a.oilp.err);let hi=null;if(st.demo)c.a.t.car.rev=1;
+   for(const e=Date.now()+45000;Date.now()<e;){c.check();const r=await read(c,['rpm','spd']);if(r.spd>0)throw new Error('The car started moving, so the test stopped.');if(r.rpm>=1900){const x=await c.a.enh(D.BY.oilp);if(x.ok){hi={v:x.v,rpm:r.rpm};break}}c.cue('Press the gas to 2000 rpm. Now '+Math.round(r.rpm));await D.sleep(150)}if(st.demo)c.a.t.car.rev=0;
+   if(hi&&hi.v>a.oilp.v+3){rec.trust.oilp={at:Date.now(),how:'rises with engine speed'};saveRec()}
+   c.html(deepTbl(a,keys)+(hi?'<p>At '+Math.round(hi.rpm)+' rpm: <b>'+hi.v.toFixed(0)+' psi</b>. '+(hi.v>a.oilp.v+3?'It rises with engine speed, as it should.':'It did not rise. Check the oil and confirm with a mechanical gauge.')+'</p>':'')+'<p class="small soft">Cross-check: '+m.passed+' of '+m.compared+' deep readings match their standard twins.</p>')}},
+{id:'trans',name:'Transmission',time:'30 s',when:'Parked, engine running, after a drive.',how:'Fluid temperature, and with the ELM327 also line pressure and converter slip.',async run(c){await parked(c,{running:true});if(c.a.kind==='innova'){await doService(c);const v=rec.sec.svc.data.svctt;c.html(v!=null?'<p>Fluid: <b>'+v.toFixed(0)+' °F</b></p>':'<p>This car did not return a transmission temperature through the Maddox.</p>');return}const k=['ttemp','ttemp2','linep','slip'],o=await deep(c,k);put('enh',{...(rec.sec.enh&&rec.sec.enh.data),...o});c.html(deepTbl(o,k)+'<p class="small soft">The two fluid temperatures should be within a few degrees of each other.</p>')}},
+{id:'cold',name:'Cold sensor check',needs:'elm',time:'30 s',when:'Car has sat overnight. Key in RUN, engine off.',how:'After a night parked, every temperature should agree. This proves which deep readings can be trusted on this car.',async run(c){const p=await parked(c,{running:false});const s=await read(c,['ect','iat','amb']);const k=['oilt','vvtt','ttemp','ttemp2'],o=await deep(c,k),ref=mean([s.ect,s.iat].filter(x=>x!=null));if(s.ect==null||Math.abs(s.ect-(s.iat??s.ect))>12)throw new Error('The engine is not fully cold yet (coolant and intake air are more than 12 °F apart).');
+   for(const x of k)if(o[x].ok&&Math.abs(o[x].v-ref)<=12)rec.trust[x]={at:Date.now(),how:'agreed with coolant when cold'};saveRec();c.html(tbl(['Sensor','Reads','Agrees'],[['Coolant',s.ect.toFixed(0)+' °F',''],['Intake air',s.iat==null?'–':s.iat.toFixed(0)+' °F',''],...k.map(x=>[D.BY[x].label,o[x].ok?o[x].v.toFixed(0)+' °F':o[x].err,o[x].ok?yes(Math.abs(o[x].v-ref)<=12,'Yes'):''])]))}},
+{id:'battery',name:'Battery and charging',time:'2 min',when:'Key in RUN, engine OFF to begin. Best after sitting a few hours.',how:'Measures voltage at rest, the lowest dip while cranking, then charging.',async run(c){await parked(c,{running:false});const r=[];c.cue('Do not touch anything');for(let i=0;i<8;i++){c.check();r.push(await c.a.volts());c.prog(i/24);await D.sleep(300)}const rest=med(r);c.cue('Start the engine now');let low=rest,t0=Date.now(),up=0;if(st.demo)setTimeout(()=>{c.a.t.car.engine=true},1200);
+   while(Date.now()-t0<60000){c.check();const v=await c.a.volts().catch(()=>null);if(v!=null){if(v>5&&v<low)low=v;up=v>=rest+.7&&v>13?up+1:0;if(up>=6)break}await D.sleep(20)}if(up<6)throw new Error('Did not see the engine start and charge within a minute.');
+   c.cue('Running. Measuring the charge');await D.sleep(st.demo?500:15000);const ch=[];for(let i=0;i<8;i++){c.check();ch.push(await c.a.volts());c.prog(.6+i/20);await D.sleep(300)}const o={rest,crank:low<rest-.4?low:null,charge:med(ch)};put('batt',o);c.html(tbl(['Reading','Volts','Healthy'],[['At rest',rest.toFixed(2),'12.4 or more'],['Lowest while cranking',o.crank==null?'missed':o.crank.toFixed(2),'9.6 or more'],['Charging',o.charge.toFixed(2),'13.2 to 15.1']])+'<p class="small soft">Limits are general workshop values. The scanner can miss the very shortest dip.</p>')}},
+{id:'warmup',name:'Warm-up test',time:'up to 20 min',when:'Cold engine, just started, parked outside. Never in a closed garage.',how:'Times how long coolant takes to reach 190 °F. Slow means a thermostat stuck open.',async run(c){const p=await parked(c,{running:true});if(p.ect>120)throw new Error('The engine is already warm ('+Math.round(p.ect)+' °F). Do this from cold.');const t0=Date.now();for(;;){c.check();const r=await read(c,['ect','spd','rpm']);if(r.spd>0)throw new Error('The car started moving, so the test stopped.');const s=(Date.now()-t0)/1000;c.cue(Math.round(r.ect)+' °F after '+Math.floor(s/60)+' min');c.prog((r.ect-p.ect)/(190-p.ect));if(r.ect>=190||s>1500){put('warm',{from:p.ect,to:r.ect,secs:s});c.html('<p>'+Math.round(p.ect)+' to '+Math.round(r.ect)+' °F in '+(s/60).toFixed(1)+' minutes.</p>');return}await D.sleep(1500)}}},
+{id:'modules',name:'Codes in every module',needs:'innova',time:'3 min',when:'Parked, key in RUN.',how:'Asks all 23 modules the Journey listed on Dec 16. A module that stays silent is unknown, not clean.',async run(c){await parked(c);await doModules(c);c.html(tbl(['Module','Codes'],rec.sec.modules.data.map(m=>[D.modName(m.id,set.car),!m.ok?'no answer':m.codes.length?m.codes.map(x=>x.code).join(', '):'none'])))}},
+{id:'service',name:'Oil life and tires',needs:'innova',time:'1 min',when:'Parked, key in RUN.',how:'The Maddox service items: oil life and the four tire pressures. Transmission temperature too if the engine is running.',async run(c){await parked(c);await doService(c);const o=rec.sec.svc.data;c.html(tbl(['Item','Value'],D.SERVICE.filter(s=>o[s.key]!=null).map(s=>[s.label+(s.note?' ('+s.note+')':''),o[s.key].toFixed(0)+' '+s.unit])))}},
+{id:'adapter',name:'Scanner check',needs:'elm',time:'20 s',when:'Parked, key in RUN. Run once on any new ELM327.',how:'Cheap ELM327 clones often say OK and do nothing. This checks what yours really does.',async run(c){const q=await doAdapter(c);c.html(tbl(['Check','Result'],q.checks.map(x=>[x.name+' ('+x.detail+')',yes(x.ok)]))+'<p>'+(q.deep?'This scanner can do the deep reads.':'Use it for codes and live data. Deep reads stay off.')+'</p>')}}
+];
+
+// ---------- drawing ----------
+const IC={home:'<path d="M3 11l9-7 9 7v9H3z"/>',live:'<path d="M3 13h4l3-8 4 14 3-6h4"/>',tests:'<path d="M9 4h6M10 4v6L5 19h14l-5-9V4"/>',logs:'<path d="M5 3h10l4 4v14H5zM8 12h8M8 16h8"/>',more:'<path d="M4 7h16M4 12h16M4 17h16"/>'};
+$('#nav').innerHTML=Object.entries({home:'Home',live:'Live',tests:'Tests',logs:'Logs',more:'More'}).map(([k,n])=>'<button type="button" data-go="'+k+'"><svg viewBox="0 0 24 24" aria-hidden="true">'+IC[k]+'</svg>'+n+'</button>').join('');
+function go(v){st.view=v;draw();scrollTo(0,0)}
+function engine(res){const rows=car().rows,n=rows[0].cyl.length,W=440,x0=66,gap=(W-x0*2)/(n-1),mf=res.misfire,hot=new Set(res.findings.filter(f=>f.cyl&&f.sev==='bad').flatMap(f=>f.cyl));
+ const cyl=(c,x,y)=>{const m=mf[c],k=m?Math.max(m.now||0,m.avg||0):null,H=hot.has(c),r=n>3?30:36;return '<g><circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+(H?'#ffc24a':m?'rgba(255,255,255,.16)':'none')+'" stroke="#fff" stroke-width="'+(H?0:2.5)+'"'+(m||H?'':' stroke-dasharray="5 6"')+'/><text x="'+x+'" y="'+(k==null?y+9:y+3)+'" text-anchor="middle" font-size="26" font-weight="700" '+(H?'style="fill:#2b1a00"':'')+'>'+c+'</text>'+(k==null?'':'<text x="'+x+'" y="'+(y+20)+'" text-anchor="middle" font-size="14" '+(H?'style="fill:#2b1a00"':'')+'>'+k+'</text>')+'</g>'};
+ const row=(r,i)=>{const y=i?172:76,t=res.trims[r.bank];return '<text x="16" y="'+(i?y+58:y-52)+'" font-size="15">'+esc(r.where)+'</text>'+(typeof t==='number'?'<text x="'+(W-16)+'" y="'+(i?y+58:y-52)+'" font-size="15" text-anchor="end">trim '+(t>0?'+':'')+t.toFixed(0)+'%</text>':'')+r.cyl.map((c,j)=>cyl(c,x0+gap*j,y)).join('')};
+ const any=Object.keys(mf).length;return '<svg viewBox="0 0 440 256" role="img" aria-label="Engine drawing. '+(any?'Misfire counts: '+Object.keys(mf).map(c=>'cylinder '+c+' '+Math.max(mf[c].now||0,mf[c].avg||0)).join(', '):'Misfires not read yet')+'"><path d="M22 34H418V214H22Z" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="2"/><path d="M22 124H418" stroke="rgba(255,255,255,.35)" stroke-width="2"/>'+rows.map(row).join('')+'<text x="16" y="250" font-size="13" style="fill:#dcecf7">'+esc(any?'Small number: misfires counted. '+car().view:'Dashed: misfires not read yet. '+car().view)+'</text></svg>'}
+const TAG={bad:'Fix',watch:'Watch',info:'Note',good:'OK'};
+const card=f=>'<article class="find '+f.sev+'"><div class="head"><span class="tag">'+TAG[f.sev]+'</span><h3>'+esc(f.title)+'</h3></div><div class="in"><ul class="why" style="list-style:none;padding:0">'+f.why.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'+(f.next.length?'<ol>'+f.next.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>':'')+(f.warn?'<p class="warn">'+esc(f.warn)+'</p>':'')+'</div></article>';
+function drawHome(){
+ const r=D.diagnose(rec),bad=r.findings.filter(f=>f.sev==='bad'),wat=r.findings.filter(f=>f.sev==='watch'),any=r.findings.length;
+ const title=bad.length?bad[0].title:wat.length?wat[0].title:any?'Nothing wrong found so far':st.a?'Ready for a check-up':car().name;
+ const last=Math.max(0,...Object.values(rec.sec).map(s=>s.at));
+ $('#heroBody').innerHTML='<div class="hero"><div><h1>'+esc(title)+'</h1><p>'+(any?(bad.length+wat.length)+' to look at, '+r.unchecked.length+' areas not checked. '+(st.demo?'Demo numbers.':'Last read '+ago(last)+'.'):st.a?'Connected through the '+esc(st.a.label)+'.':'Plug in either scanner, turn the key to RUN, and connect. Reads only. It never changes anything on the car.')+'</p><div class="row">'+(st.a?'<button class="go" data-run="checkup">Run full check-up</button><button class="ghost" data-act="off">Disconnect</button>':'<button class="go" data-act="on">Connect scanner</button><button class="ghost" data-act="demo">Try the demo</button>')+'</div></div>'+engine(r)+'</div>';
+ const sug=new Set(rec.symptoms.flatMap(i=>D.SYMPTOMS.find(s=>s.id===i)?.tests||[]));
+ $('#v-home').innerHTML=(any?'<h2>What it found</h2>'+r.findings.filter(f=>f.sev!=='good').map(card).join('')+(r.findings.some(f=>f.sev==='good')?'<details><summary>'+r.findings.filter(f=>f.sev==='good').length+' things look OK</summary>'+r.findings.filter(f=>f.sev==='good').map(card).join('')+'</details>':'')+'<div class="row"><button data-act="share">Save report</button><button class="ghost" data-act="copy">Copy report</button></div><p class="small soft" style="margin-top:10px">These are places to look, not a verdict. The report has no VIN in it.</p>':'')
+  +'<h2>What is it doing?</h2><div class="chips">'+D.SYMPTOMS.map(s=>'<button type="button" data-sym="'+s.id+'" aria-pressed="'+rec.symptoms.includes(s.id)+'">'+esc(s.label)+'</button>').join('')+'</div>'
+  +(sug.size?'<h3 style="margin-top:18px">Start with</h3>'+[...sug].map(i=>TESTS.find(t=>t.id===i)).map(testRow).join('')+'<ul>'+rec.symptoms.map(i=>'<li>'+esc(D.SYMPTOMS.find(s=>s.id===i)?.look)+'</li>').join('')+'</ul>':'')
+  +'<label for="notes">Notes</label><textarea id="notes" rows="2" placeholder="When does it happen? Hot, cold, turning, stopped?">'+esc(rec.notes)+'</textarea>'
+  +(any?'<h2>Not checked yet</h2>'+(r.unchecked.length?tbl(['Area','Needs'],r.unchecked.map(u=>[u.name,u.by])):'<p>Every area has been read at least once.</p>'):'');
+ $('#notes').oninput=e=>{rec.notes=e.target.value;saveRec()}}
+const testRow=t=>{const wrong=st.a&&t.needs&&t.needs!==st.a.kind;return '<div class="item"><div><h3>'+esc(t.name)+'</h3><p>'+esc(t.how)+'</p><span class="small">'+esc(t.time)+(t.needs?' · '+(t.needs==='elm'?'ELM327 only':'Maddox only'):' · either scanner')+'</span></div><button data-run="'+t.id+'"'+(!st.a||wrong?' disabled':'')+'>Run</button></div>'};
+function drawTests(){$('#v-tests').innerHTML='<h2>Tests</h2>'+(st.a?'':'<p class="soft">Connect a scanner or start the demo to run these.</p>')+TESTS.filter(t=>car().deep||!['oil','cold'].includes(t.id)).map(testRow).join('')+(rec.adapter?'<p class="small soft">Scanner check '+ago(rec.adapter.at)+': '+(rec.adapter.deep?'deep reads work.':'basic readings only.')+'</p>':'')}
+const tile=(p,big)=>'<button type="button" class="tile" data-pin="'+p.key+'" aria-pressed="'+set.pins.includes(p.key)+'" id="t-'+(big?'b-':'')+p.key+'"><span class="l">'+esc(p.label)+'</span><span class="v">–</span><span class="u">'+esc(p.unit)+'</span>'+(p.text?'':'<canvas></canvas>')+'</button>';
+function drawLive(){const el=$('#v-live');if(!st.a){el.innerHTML='<h2>Live data</h2><p class="soft">Connect a scanner or start the demo to see readings.</p>';return}
+ const have=D.PIDS.filter(p=>st.sup.has(p.pid)),groups=[...new Set(have.map(p=>p.group))],dk=D.ENH.filter(e=>!e.twin&&canDeep(e.key));
+ el.innerHTML='<div class="row sp" style="margin-top:18px"><h2 style="margin:0">Live data</h2><div class="row"><button data-act="mark"'+(st.sess?'':' disabled')+'>Mark this moment</button><button class="'+(st.sess?'stop':'go')+'" data-act="rec">'+(st.sess?'Stop recording':'Record')+'</button></div></div><p class="small soft" id="rate" style="margin:6px 0 10px"></p><div class="big">'+set.pins.map(k=>D.BY[k]).filter(Boolean).map(p=>tile(p,1)).join('')+'</div>'
+ +groups.map(g=>'<h2>'+esc(g)+'</h2><div class="tiles">'+have.filter(p=>p.group===g).map(p=>tile(p)).join('')+(g==='Electrical'?tile(D.PLUG):'')+'</div>').join('')
+ +(dk.length?'<h2>Deep readings</h2><p class="small soft" style="margin-bottom:10px">Turn on only what you need, each one slows the rest. Until a reading has been proven on this car it pauses while the car is moving.</p><div class="chips">'+dk.map(e=>'<button type="button" data-deep="'+e.key+'" aria-pressed="'+set.deep.includes(e.key)+'">'+esc(e.label)+(trusted(e.key)?' ✓':'')+'</button>').join('')+'</div><div class="tiles" style="margin-top:12px">'+set.deep.filter(canDeep).map(k=>tile(D.BY[k])).join('')+'</div>':car().deep?'<h2>Deep readings</h2><p class="soft">Oil pressure, transmission temperature and more need the ELM327 scanner.</p>':'')+'<p class="small soft" style="margin-top:14px">Tap a reading to put it in the four big slots. If something feels wrong on a drive, have a passenger press Mark this moment.</p>';tick()}
+function spark(cv,h,p,span){const w=cv.clientWidth,ht=cv.clientHeight,q=Math.min(2,devicePixelRatio||1);if(!w)return;if(cv.width!==w*q){cv.width=w*q;cv.height=ht*q}const g=cv.getContext('2d');g.setTransform(q,0,0,q,0,0);g.clearRect(0,0,w,ht);if(!h||h.length<2)return;const t1=span?span[1]:Date.now(),t0=span?span[0]:t1-60000,a=h.filter(x=>x[0]>=t0&&x[0]<=t1);if(a.length<2)return;
+ let lo=Infinity,hi=-Infinity;for(const x of a){if(x[1]<lo)lo=x[1];if(x[1]>hi)hi=x[1]}const m=Math.max((hi-lo)*.12,Math.abs(hi)*.01,.05);lo-=m;hi+=m;g.beginPath();g.strokeStyle=getComputedStyle(cv).getPropertyValue('--act')||'#0a5f98';g.strokeStyle=ink();g.lineWidth=2;g.lineJoin='round';a.forEach((x,i)=>{const X=(x[0]-t0)/(t1-t0)*w,Y=ht-2-(x[1]-lo)/(hi-lo)*(ht-4);i?g.lineTo(X,Y):g.moveTo(X,Y)});g.stroke()}
+const probe=document.createElement('i');probe.style.cssText='color:var(--act);display:none';document.body.append(probe);const ink=()=>getComputedStyle(probe).color;
+function tick(){if(st.view!=='live'||!st.a)return;for(const el of $$('#v-live .tile')){const k=el.dataset.pin,p=D.BY[k],v=st.vals[k];el.querySelector('.v').textContent=D.fmt(p,v);el.classList.toggle('old',!fresh(k,30000));const c=el.querySelector('canvas');if(c)spark(c,st.hist[k],p)}
+ const n=Object.values(st.hist).reduce((a,h)=>a+h.filter(x=>x[0]>Date.now()-5000).length,0)/5;$('#rate').textContent=(st.demo?'Demo numbers. ':'')+n.toFixed(1)+' readings a second'+(st.sess?', recording '+Math.floor((Date.now()-st.sess.at)/60000)+' min':', not recording')}
+setInterval(tick,400);
+async function drawLogs(){const el=$('#v-logs');let list=[];try{list=(await dbq('readonly',o=>o.getAll()))||[]}catch(e){el.innerHTML='<h2>Recordings</h2><p>This browser will not store recordings here.</p>';return}
+ el.innerHTML='<h2>Recordings</h2><p class="soft">Saved only in this browser. Download anything you want to keep.</p>'+(list.length?list.sort((a,b)=>b.at-a.at).map(s=>'<div class="item"><div><h3>'+esc(when(s.at))+(s.demo?' (demo)':'')+'</h3><p>'+esc(D.CARS[s.car]?.name||s.car)+', '+esc(s.by)+', '+Math.max(1,Math.round(((s.end||s.at)-s.at)/60000))+' min, '+s.rows.length.toLocaleString()+' readings</p></div><button data-log="'+esc(s.id)+'">Open</button></div>').join(''):'<p style="margin-top:14px">None yet. Recording starts by itself when you connect to a real car.</p>')}
+async function openLog(id){const s=await dbq('readonly',o=>o.get(id));if(!s)return;const by={};for(const [t,k,v] of s.rows)if(typeof v==='number')(by[k]=by[k]||[]).push([t,v]);const keys=Object.keys(D.BY).filter(k=>by[k]);let sel=['rpm','spd','ect','stft1','stft2'].filter(k=>by[k]);const end=Math.max(1,...s.rows.slice(-50).map(r=>r[0]));
+ const show=()=>{$('#sheetBody').innerHTML='<h2>'+esc(when(s.at))+'</h2><div class="chips">'+keys.map(k=>'<button type="button" data-k="'+k+'" aria-pressed="'+sel.includes(k)+'">'+esc(D.BY[k].label)+'</button>').join('')+'</div>'+sel.map(k=>{const v=by[k].map(x=>x[1]),p=D.BY[k];let lo=Infinity,hi=-Infinity;for(const x of v){if(x<lo)lo=x;if(x>hi)hi=x}return '<div class="plot"><b>'+esc(p.label)+'</b> <span class="soft small">low '+D.fmt(p,lo)+', average '+D.fmt(p,mean(v))+', high '+D.fmt(p,hi)+' '+esc(p.unit)+'</span><canvas data-c="'+k+'"></canvas></div>'}).join('')+'<p class="small soft">Start on the left, '+(end/60000).toFixed(1)+' minutes on the right.</p>'+(s.marks.length?tbl(['Marked','At'],s.marks.map(([t,m])=>[m,(t/60000).toFixed(1)+' min'])):'')+'<div class="row" style="margin-top:14px"><button class="go" id="csv">Download CSV</button><button id="js">Download JSON</button><button class="ghost" id="del">Delete</button><button class="ghost" id="cl">Close</button></div>';
+  $$('#sheetBody [data-k]').forEach(b=>b.onclick=()=>{const k=b.dataset.k;sel=sel.includes(k)?sel.filter(x=>x!==k):[...sel,k];show()});$$('#sheetBody [data-c]').forEach(c=>spark(c,by[c.dataset.c],0,[0,end]));
+  $('#csv').onclick=()=>save(fname(s,'.csv'),csvOf(s),'text/csv');$('#js').onclick=()=>save(fname(s,'.json'),JSON.stringify(s),'application/json');$('#cl').onclick=()=>$('#sheet').close();
+  $('#del').onclick=async e=>{if(e.target.dataset.sure){await dbq('readwrite',o=>o.delete(s.id));$('#sheet').close();drawLogs()}else{e.target.dataset.sure=1;e.target.textContent='Tap again to delete for good'}}};
+ if(!$('#sheet').open)$('#sheet').showModal();show()}
+function drawMore(){const cc=rec.sec.map&&rec.sec.map.data,m6=(rec.sec.mode06&&rec.sec.mode06.data.rows||[]).map(D.m06).filter(r=>r.ran),mon=rec.sec.monitors&&rec.sec.monitors.data,ff=rec.sec.freeze&&rec.sec.freeze.data;
+ $('#v-more').innerHTML='<h2>Settings</h2><label for="car">Car</label><select id="car">'+Object.values(D.CARS).map(c=>'<option value="'+c.id+'"'+(c.id===set.car?' selected':'')+'>'+esc(c.name)+(c.deep?'':' (standard readings only)')+'</option>').join('')+'</select><label for="hint">Scanner</label><select id="hint">'+[['auto','Work it out'],['innova','Maddox / Innova'],['elm','ELM327 (Walmart)']].map(([v,n])=>'<option value="'+v+'"'+(v===set.hint?' selected':'')+'>'+n+'</option>').join('')+'</select><label class="ck"><input type="checkbox" id="auto"'+(set.record?' checked':'')+'>Record by itself when connected</label>'
+ +'<label for="fault">Demo problem</label><div class="row"><select id="fault" style="flex:1 1 200px">'+Object.entries(D.FAULTS).map(([k,n])=>'<option value="'+k+'">'+esc(n)+'</option>').join('')+'</select><button data-act="demo2">Start demo</button></div>'
+ +(ff?'<h2>Freeze frame for '+esc(ff.code)+'</h2>'+tbl(['When the code set','Value'],Object.entries(ff.vals).map(([k,v])=>[D.BY[k].label,D.fmt(D.BY[k],v)+' '+D.BY[k].unit])):'')
+ +(mon?'<h2>Emissions self tests</h2>'+tbl(['Monitor','Status'],mon.list.map(m=>[m.name,yes(m.ready,'Finished','Not finished')])):'')
+ +(m6.length?'<h2>Built-in test results</h2><details><summary>'+m6.length+' results</summary>'+tbl(['Test','Value','Limits'],m6.map(r=>[r.name+', '+r.test,(+r.v.toFixed(3))+' '+r.unit,r.pass==null?'none':yes(r.pass,(+r.lo.toFixed(3))+' to '+(+r.hi.toFixed(3)),(+r.lo.toFixed(3))+' to '+(+r.hi.toFixed(3)))]))+'</details>':'')
+ +(car().deep?'<h2>Where the deep readings come from</h2><p class="soft">Each request was logged on a real car with this engine. None is proven on this 2014 Journey until a test here proves it.</p>'+(cc?'<p>Cross-check: '+cc.passed+' of '+cc.compared+' matched.</p>'+tbl(['Reading','Standard','Deep','Match'],cc.rows.map(r=>[r.name,r.std+' '+r.unit,r.deep+' '+r.unit,yes(r.ok,'Yes')])):'')+'<details><summary>All '+D.ENH.length+' deep readings</summary>'+tbl(['Reading','Request','Status'],D.ENH.map(e=>[{h:esc(e.label)+'<br><span class="small soft">Logged on: '+esc(e.seen.join(', '))+'</span>'},e.req,trusted(e.key)?yes(1,'Proven'):'Unproven']))+'</details>':'')
+ +'<h2>Scanner log</h2><pre id="log">'+esc(st.log.slice(-200).join('\n')||'Empty')+'</pre><div class="row" style="margin-top:10px"><button data-act="copylog">Copy log</button><button class="ghost" data-act="clear">Clear results for this car</button></div>'
+ +'<h2>About</h2><p>Dodge Diagnostics '+VERSION+'. It only reads. It has no code clearing, resets, or part commands, and every request is checked against a fixed list before it is sent.</p><p class="small soft" style="margin-top:8px">Deep reading formulas come from <a href="https://github.com/OBDb/Dodge-Journey">OBDb</a>, CC BY-SA 4.0. Maddox support is built on DakotaScan\'s captures. Built by Claude.</p>';
+ $('#car').onchange=async e=>{await disconnect();set.car=e.target.value;saveSet();loadRec();draw()};$('#hint').onchange=e=>{set.hint=e.target.value;saveSet()};$('#auto').onchange=e=>{set.record=e.target.checked;saveSet()}}
+function draw(){pill();$$('#nav button').forEach(b=>b.dataset.go===st.view?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));for(const v of ['home','live','tests','logs','more'])$('#v-'+v).hidden=v!==st.view;$('#heroBody').hidden=st.view!=='home';
+ ({home:drawHome,live:drawLive,tests:drawTests,logs:drawLogs,more:drawMore})[st.view]()}
+const reportText=()=>D.report(rec,D.diagnose(rec),new Date().toLocaleString());
+const copy=async t=>{try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){toast('Copying is blocked here')}};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const x=b.dataset;
+ if(x.go)go(x.go);else if(x.run)run(x.run);else if(x.log)openLog(x.log);
+ else if(x.sym){rec.symptoms=rec.symptoms.includes(x.sym)?rec.symptoms.filter(s=>s!==x.sym):[...rec.symptoms,x.sym];saveRec();drawHome()}
+ else if(x.pin){const k=x.pin;if(set.pins.includes(k)){if(set.pins.length>1)set.pins=set.pins.filter(p=>p!==k)}else set.pins=[...set.pins,k].slice(-4);saveSet();drawLive()}
+ else if(x.deep){set.deep=set.deep.includes(x.deep)?set.deep.filter(k=>k!==x.deep):[...set.deep,x.deep];saveSet();drawLive()}
+ else switch(x.act){case'on':connect();break;case'off':disconnect();break;case'demo':connect('demo');break;case'demo2':connect('demo',$('#fault').value).then(()=>go('home'));break;
+  case'rec':st.sess?recStop().then(draw):(recStart(),draw());break;case'mark':mark('Marked by hand');toast('Marked');break;case'share':save('dodge-report.txt',reportText(),'text/plain');break;case'copy':copy(reportText());break;case'copylog':copy(st.log.join('\n'));break;
+  case'clear':if(x.sure){rec=blank();if(st.demo)rec.demo=true;saveRec();draw();toast('Cleared')}else{b.dataset.sure=1;b.textContent='Tap again to clear'}}});
+$('#conn').onclick=()=>{if(!st.a)connect();else go('live')};
+addEventListener('pagehide',()=>{flush()});
+if(location.protocol==='https:'&&self===top&&'serviceWorker' in navigator&&document.querySelector('link[rel=manifest]'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+globalThis.DDAPP={st,connect,disconnect,run,go,get rec(){return rec},TESTS,_setTransport:f=>{D.BLE=f}};
+draw();
+}
+</script>
+
+</body></html>
