@@ -12,7 +12,7 @@ await p.addScriptTag({content:fs.readFileSync(path.join(__dirname,'fake_inn.js')
 await p.evaluate(()=>{window.__fake();window.__fk={tt:9600,ttArm:true}}); // 9600/64 = 150 °F, only after a fresh hello
 await p.evaluate(()=>location.hash='setup');await p.click('#bleBtn');await p.waitForTimeout(4000);
 await p.evaluate(()=>location.hash='dash');
-ok(!(await p.isHidden('#ttCard')),'trans temp card shows in Innova mode');
+ok(!(await p.isHidden('#ttCard')),'trans temp card shows in Innova mode');ok(await p.isVisible('#ttNow'),'the Maddox keeps its Read now button');
 await p.click('#recBtn');
 for(let i=0;i<400;i++){await p.waitForTimeout(1000);if((await p.textContent('#ttNum'))!=='–')break}
 console.log('MSG',await p.textContent('#ttMsg'),await p.textContent('#ttAge'));const n1=await p.textContent('#ttNum');ok(n1==='150','first auto read shows 150 °F (got '+n1+')');

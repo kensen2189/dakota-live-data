@@ -278,7 +278,8 @@ function ttDraw(){
  const h=TT.hist;$('ttSpark').innerHTML=h.length>1?`<polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h)-1,Math.max(...h)+1)}"/>`:'';
  $('ttEveryBox').hidden=isElm();$('ttLiveTxt').hidden=!isElm();
  $('ttMsg').textContent=TT.msg||(live&&(TT.fails>=3||LP.fails>=3)?(TT.fails>=3?'Trans temp':'Pressure')+' is not answering. Trying again every 15 s.':eng===false&&st.elm?'Waiting for the engine to run.':ttNote());
- $('ttNow').disabled=TT.running||!ttOk();
+ // Live on the ELM327 needs no button. The Maddox does, and so does an ELM327 with live reading switched off.
+ $('ttNow').hidden=!st.elm||live;$('ttNow').disabled=TT.running||!ttOk();
 }
 $('ttAuto').checked=TT.on;$('ttEvery').value=String(TT.every);
 $('ttAuto').addEventListener('change',e=>{TT.on=e.target.checked;ls.set('dakTTAuto',TT.on);if(TT.on)TT.fails=LP.fails=0;TT.msg='';ttDraw()});
