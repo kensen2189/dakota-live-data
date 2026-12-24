@@ -11,6 +11,7 @@ module.exports=()=>{const T=window.__T={key:0,run:0,rest:12300,ect:12,tcm:55,spd
   if(q==='0600')return pcm?[['7E8',[0x46,0,0,0,0,1]]]:[];if(/^06[2468]0$/.test(q))return [['7E8',[0x46,b[1],0,0,0,1]]];
   if(q==='06A0')return [['7E8',[0x46,0xa0,0x60,0,0,0]]];
   if(q==='2118'&&to==='7E0'){const r=Math.round(T.tcm*64);return [['7E8',[0x61,0x18,r>>8,r&255,0x82]]]}
+  if(q==='2117'&&to==='7E0'){if(T.noLp)return [['7E8',[0x7f,0x21,0x31]]];const w=T.want??(T.spd?120:52),v=T.psi??w-2;return [['7E8',[0x61,0x17,0x38,0x40,v,0,w]]]}
   if(q==='2110'&&T.gear!=null&&!T.noTurb){const r=T.run?800:0,t=T.spd?1500:T.gear%2?r*.95|0:0;return [['7E8',[0x61,0x10,r>>8,r&255,t>>8,t&255,0,T.spd]]]}if(q==='2110')return [['7E8',[0x61,0x10,T.run?3:0,Math.round(T.ect)]]];if(q==='2130')return [['7E8',[0x61,0x30,T.gear??1]]];if(q==='2131')return [['7E8',[0x61,0x31,0xa6,T.ac?1:0]]];if(q==='2112')return [['7E8',[0x61,0x12,1]]];
   if(q==='2201AE'&&to==='7E0')return [['7E8',[0x62,1,0xae,T.run?7:0]]];
   if(b[0]===0x22||b[0]===0x21)return [[to==='7E1'?'7E9':'7E8',[0x7f,b[0],0x31]]];

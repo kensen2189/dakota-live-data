@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=37">
+<link rel="stylesheet" href="style.css?v=38">
 </head>
 <body>
 <header>
@@ -40,8 +40,9 @@
  <div class="card alert" id="alert"></div>
  <div class="card ttc" id="ttCard" hidden>
   <div class="ttv"><span class="lab">Trans temp</span><span class="num" id="ttNum">–</span><span class="u">°F</span><div class="sub" id="ttAge"></div></div>
+  <div class="lpv" id="lpBox" hidden><span class="lab">Trans pressure</span><span class="num" id="lpNum">–</span><span class="u">psi</span><div class="sub" id="lpAge"></div></div>
   <svg id="ttSpark" viewBox="0 0 100 24" preserveAspectRatio="none"></svg>
-  <div class="ttctl"><label class="sub"><input type="checkbox" id="ttAuto"> Read every <select id="ttEvery"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label><button id="ttNow">Read now</button>
+  <div class="ttctl"><label class="sub"><input type="checkbox" id="ttAuto"><span id="ttLiveTxt" hidden>Live temp and pressure</span><span id="ttEveryBox">Read every <select id="ttEvery"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></span></label><button id="ttNow">Read now</button>
   <div class="sub" id="ttMsg">°F = raw/64 (provisional).</div></div>
  </div>
  <div class="p-only">
@@ -169,8 +170,8 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=37"></script>
-<script src="app.js?v=37"></script>
-<script src="health.js?v=37"></script>
-<script src="auto.js?v=37"></script>
+<script src="obd.js?v=38"></script>
+<script src="app.js?v=38"></script>
+<script src="health.js?v=38"></script>
+<script src="auto.js?v=38"></script>
 </body></html>

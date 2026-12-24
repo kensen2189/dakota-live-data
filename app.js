@@ -1,5 +1,5 @@
 {
-const VER=37;
+const VER=38;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -51,7 +51,7 @@ async function connect(T,opt={}){
   if(T===O.BLE&&!opt.brute&&!opt.elm){
    const inn=new O.INN(tr,log);inn.raw=$('rawChk').checked;
    try{const r=await inn.init();elm=inn;linked={tr,elm};st.cur_elm=elm;
-    st.tr=tr;st.elm=inn;st.sup=r.sup;st.connAt=Date.now();TT.fails=0;TT.msg='';st.demo=false;Object.assign(st.info,r.info);
+    st.tr=tr;st.elm=inn;st.sup=r.sup;st.connAt=Date.now();ttReset();st.demo=false;Object.assign(st.info,r.info);
     setConn('Connected · Innova mode',true);ls.set('dakInfo',st.info);
     alertDone(true,'Connected in Innova mode. Live data is running.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
     st.busy=false;route();if(window.AUTO)AUTO.connected();
@@ -69,7 +69,7 @@ async function connect(T,opt={}){
   st.tr=tr;st.elm=elm;st.sup=sup;st.demo=T===O.Demo;
   Object.assign(st.info,info);
   setConn((st.demo?'Demo truck':'Connected')+' · '+(info.protocol||'OBD2'),true);
-  st.connAt=Date.now();TT.fails=0;TT.msg='';
+  st.connAt=Date.now();ttReset();
   // Automatic trip: sensors first. Codes and the rest are read a little later, between sensor readings.
   if(window.AUTO&&AUTO.want()){ls.set('dakInfo',st.info);toast('Connected');poll();if(st.cur==='setup')location.hash='dash';st.busy=false;route();AUTO.connected();return}
   await readMonitors();
@@ -179,6 +179,7 @@ async function pollElm(){
   else{const x=all[rot%all.length];g=rot%5===4&&fast.includes('0C')&&x!=='0C'?[x,'0C']:[x];rot++}
   const r=read(g);st.reading=r.catch(()=>{});
   try{await r}catch(x){if(st.elm!==e)break;if(!e.down){log(x.message);await O.sleep(100)}}
+  if(!st.pause&&!e.down&&st.elm===e){const t=transLive(e,multi);if(t){st.reading=t;await t}}
   const now=performance.now();if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
   if(st.rec&&now-lastRec>=1000&&Date.now()-heard<3000){recRow();lastRec=now}
   st.keyOff=!e.down&&Date.now()-Math.max(heard,st.keyOff?0:base)>8000;
@@ -191,7 +192,8 @@ let jobQ=Promise.resolve();
 // hdr: which computer an ELM327 adapter should address during the job (7DF = every one).
 function job(fn,label,hdr='7DF'){const run=async()=>{let done;st.pause=new Promise(r=>done=r);const t0=Date.now(),rec=st.rec;try{const e=st.elm;if(e&&e.streamStop)await e.streamStop();else if(e&&e.live){if(st.reading)await st.reading;await e.to(hdr)}return await fn()}finally{st.pause=null;done();const sec=(Date.now()-t0)/1000;if(rec&&rec===st.rec&&sec>=3){(rec.marks=rec.marks||[]).push({t:t0,note:`no live data for ${Math.round(sec)} s (${label||'test'})`,gap:1})}}};const p=jobQ.then(run,run);jobQ=p.catch(()=>{});return p}
 
-// ---------- trans temp (Maddox only) ----------
+// ---------- transmission temp and line pressure ----------
+// ELM327: read live between the sensor requests by transLive(). Maddox: trans temp only, one read at a time, as below.
 // Proven Dec 15 2026 in the trans temp lab: a fresh short hello before each 61/62 read gives a value with the engine running.
 // Runs as a job, so live data pauses (~7 s) and resumes on its own. Only tries when the engine is running.
 const TT={f:null,at:0,raw:null,hist:[],fails:0,running:false,last:0,msg:'',on:ls.get('dakTTAuto',true),every:ls.get('dakTTEvery',60)};
@@ -200,15 +202,47 @@ const ttOk=()=>st.elm&&(st.elm.kind==='innova'?st.elm.transTemp:!!st.elm.live);
 // below coolant, and it dropped from 128 to 113 °F when the truck pulled away, then climbed again, as fluid through a cooler does). Treated as
 // real. The formula comes from another Chrysler, and a fully hot transmission has not been seen yet.
 const TT_ELM=O.ENH.find(d=>d.id==='tt_7e0_2118');
-const ttNote=()=>st.elm&&st.elm.kind!=='innova'?'Quick read, the gauges barely pause. It behaved like the real temperature on the Dec 23 drives (46 to 128 °F). A fully hot reading has not been seen yet.':'Each read pauses the other gauges for about 8 seconds. °F = raw/64 (provisional).';
-async function ttElm(e){const r=await e.enh(TT_ELM);return r.ok?{ok:true,f:r.value,raw:r.raw,ms:0,elm:true}:{ok:false,err:r.err,raw:r.raw,elm:true}}
+// ELM327: 7E0 21 17. Data byte 2 = measured line pressure, byte 4 = the pressure the computer is asking for (psi), bytes 0-1 = solenoid duty.
+// Matched on Dec 23 2026 standing still only (about 118 psi cold, 51 warm), so it stays provisional until it has been seen on a drive.
+const LP_ELM={name:'Line pressure, 7E0 21 17',hdr:'7E0',req:'2117',echo:'6117',bytes:5,f:(a,b,c)=>c,formula:'byte 2 = psi measured, byte 4 = psi requested, (256A+B)/655 = solenoid duty % (provisional)'};
+const LP={psi:null,want:null,at:0,hist:[],fails:0,low:0};
+const LIVE_MS=10000;                                                // on an ELM327 a reading older than this is no longer shown as current
+const isElm=()=>!!(st.elm&&st.elm.kind!=='innova');
+function ttReset(){Object.assign(TT,{f:null,at:0,raw:null,hist:[],fails:0,msg:'',hot:0});Object.assign(LP,{psi:null,want:null,at:0,hist:[],fails:0,low:0});TL.temp=TL.lp=0}
+const ttFresh=at=>!!(at&&st.elm&&!st.elm.down&&!st.keyOff&&Date.now()-at<(isElm()?LIVE_MS:TT.on?TT.every*1000+30000:60000));
+// 545RFE: 80 to 240 °F is the normal range (converter lockup starts at 80, the overheat shift pattern at 240, code P0218 at 260).
+// The 220 step is this page's own early warning, because Ken's truck has an added cooler.
+const ttState=f=>f>=240?['hot','TOO HOT. Ease off, pull over when safe and let it idle in Park.']:f>=220?['warm','Getting hot. Ease off, especially when towing or climbing.']:f>=80?['','Normal (80 to 240 °F)']:['','Still cold. Normal in winter.'];
+// Chrysler sets P0868 when pressure stays more than 15 psi under the request for 3.5 s in a forward gear. The number alone says little: 50 psi at a warm idle is normal here.
+const lpLow=()=>LP.low&&LP.at-LP.low>=3500;
+function ttKeep(f,raw,src){const t=Date.now();TT.f=f;TT.raw=raw;TT.at=t;TT.fails=0;TT.hist.push(f);if(TT.hist.length>120)TT.hist.shift();
+ if(st.rec)(st.rec.tt=st.rec.tt||[]).push({t,f:+f.toFixed(1),raw,src});
+ if(f>=240){if(++TT.hot===2)alertDone(false,'Transmission is too hot: '+f.toFixed(0)+' °F. Ease off and pull over when safe.')}else if(f<235)TT.hot=0}
+function lpKeep(d,raw){const t=Date.now(),duty=(d[0]*256+d[1])/655;LP.low=d[4]-d[2]>15?(LP.low&&t-LP.at<LIVE_MS?LP.low:t):0;LP.psi=d[2];LP.want=d[4];LP.at=t;LP.fails=0;LP.hist.push(d[2]);if(LP.hist.length>120)LP.hist.shift();
+ if(st.rec)(st.rec.lp=st.rec.lp||[]).push({t,psi:d[2],want:d[4],duty:+duty.toFixed(1),raw})}
+// A failed read is recorded, but the request log only gets the first success and the first miss of a row, so a drive does not fill it.
+function transMiss(o,def,err,raw){if(!o.fails++){reqLog({what:def.name,addr:def.hdr,req:def.req,ok:false,raw:raw||null,formula:def.formula,err});log(def.name+': '+err)}
+ if(st.rec){const k=o===TT?'tt':'lp';(st.rec[k]=st.rec[k]||[]).push(o===TT?{t:Date.now(),f:null,err}:{t:Date.now(),psi:null,err})}}
+async function transAsk(e,which){const o=which==='temp'?TT:LP,def=which==='temp'?TT_ELM:LP_ELM;await e.to('7E0');const first=!o.at,r=O.decodeEnh(def,await e.send(def.req,2500));
+ if(r.ok&&which==='temp'&&!(r.value>-40&&r.value<350)){r.ok=false;r.err='not a believable temperature ('+r.value.toFixed(0)+' °F)'}
+ if(st.elm!==e)return false;if(!r.ok){transMiss(o,def,r.err,r.raw);return false}
+ if(which==='temp')ttKeep(r.value,r.raw,'7E0 21 18');else lpKeep(r.data,r.raw);
+ if(first)reqLog({what:def.name,addr:def.hdr,req:def.req,ok:true,value:which==='temp'?r.value.toFixed(1)+' °F':`${LP.psi} psi, requested ${LP.want}`,raw:r.raw,formula:def.formula});return true}
+// One small request (about 0.15 s) between two sensor requests, temp and pressure taking turns about 2 s apart each. After 3 misses in a row it asks every 15 s.
+const TL={temp:0,lp:0};
+function transLive(e,multi){
+ if(!TT.on||!e.live||st.demo||e.kind==='innova'||engineRunning()!==true)return null;const n=Date.now(),wait=o=>o.fails>=3?15000:multi?2000:5000;
+ const which=[['temp',TT],['lp',LP]].filter(([k,o])=>n-TL[k]>=wait(o)).sort((a,b)=>TL[a[0]]-TL[b[0]])[0];if(!which||n-Math.max(TL.temp,TL.lp)<700)return null;TL[which[0]]=n;
+ return (async()=>{try{await transAsk(e,which[0])}catch(x){if(st.elm===e&&!e.down)transMiss(which[1],which[0]==='temp'?TT_ELM:LP_ELM,x.message)}
+  if(!multi&&!e.down)try{await e.to('7DF')}catch(x){}})()}
+const ttNote=()=>isElm()?'Read live between the other sensors, so nothing pauses. Pressure is new and has only been checked while parked.':'Each read pauses the other gauges for about 8 seconds. °F = raw/64 (provisional).';
 function engineRunning(){const t=st.ts.rpm||0;if(Date.now()-t<15000)return st.vals.rpm>300?true:false;return null}
 async function ttRead(manual){
  const e=st.elm;if(!ttOk()){if(manual)toast('Connect to the truck first');return}
- if(TT.running)return;TT.running=true;TT.last=Date.now();TT.msg='Reading trans temp…';ttDraw();
+ if(TT.running)return;TT.running=true;TT.last=Date.now();TT.msg=isElm()?'':'Reading trans temp…';ttDraw();
  let res;
  try{res=await job(async()=>{
-   if(e.kind!=='innova')return ttElm(e);
+   if(e.kind!=='innova'){const ok=await transAsk(e,'temp');try{await transAsk(e,'lp')}catch(x){}return ok?{ok:true,elm:true}:{ok:false,elm:true,err:'The truck did not answer the trans temp request'}}
    let eng=engineRunning();
    if(eng===null){try{eng=(await e.dongleRpm())>300}catch(x){try{eng=(await e.battV())>=13.4}catch(y){eng=null}}}
    if(eng===false)return {ok:false,skip:true,err:'Engine is off. Trans temp only reads with the engine running.'};
@@ -216,41 +250,45 @@ async function ttRead(manual){
    // Dec 15 drive (v34, short hello): every read got C2 06 after the code scan. Now every read uses the full hello, and a
    // C2 06 or C2 02 gets one more full-hello try (so a read pauses the gauges for about 8 s, at most about 16 s).
    if(!r.ok&&(r.notReady||r.noData)){const r2=await e.transTemp();r2.steps=[...(r.steps||[]),...(r2.steps||[])];r2.retried='second full hello after '+(r.notReady?'C2 06':'C2 02');r=r2}
+   if(r.ok&&!(r.f>-40&&r.f<350))return {...r,ok:false,err:'Not a believable temperature ('+r.f.toFixed(0)+' °F)'};
    return r},'trans temp')}
  catch(x){res={ok:false,err:x.message}}
  finally{TT.running=false}
  if(st.elm!==e)return;
  const raws=(res.steps||[]).map(s=>s.label.split(' ')[0]+':'+(s.reply||'none')+' '+s.ms+'ms').join(' | ');
- if(res.elm)reqLog({what:TT_ELM.name,addr:'7E0',req:'2118',ok:res.ok,value:res.ok?res.f.toFixed(1)+' °F':null,raw:res.raw||null,formula:TT_ELM.formula,err:res.ok?null:res.err});
- else if(!res.skip)reqLog({what:'Trans temp (Maddox OEM item 0x042B)',addr:'dongle',req:'E1, 47, 48, 40, 41, 61 2B 04, 62 [ref]'+(res.retried?' (then '+res.retried+')':''),ok:!!res.ok,value:res.ok?+res.f.toFixed(1)+' °F':null,raw:raws+(res.raw!=null?' | double '+res.raw:''),err:res.ok?null:res.err,formula:'8-byte double / 64 = °F (provisional)'});
- if(res.ok){TT.f=res.f;TT.raw=res.raw;TT.at=Date.now();TT.fails=0;TT.hist.push(res.f);if(TT.hist.length>120)TT.hist.shift();TT.msg=res.elm?ttNote():'Read in '+(res.ms/1000).toFixed(1)+' s';
-  if(st.rec)(st.rec.tt=st.rec.tt||[]).push({t:TT.at,f:+res.f.toFixed(1),raw:res.raw,src:res.elm?'7E0 21 18':'Maddox'});}
+ if(res.elm){TT.msg='';if(manual&&!res.ok)toast(res.err);ttDraw();return}
+ if(!res.skip)reqLog({what:'Trans temp (Maddox OEM item 0x042B)',addr:'dongle',req:'E1, 47, 48, 40, 41, 61 2B 04, 62 [ref]'+(res.retried?' (then '+res.retried+')':''),ok:!!res.ok,value:res.ok?+res.f.toFixed(1)+' °F':null,raw:raws+(res.raw!=null?' | double '+res.raw:''),err:res.ok?null:res.err,formula:'8-byte double / 64 = °F (provisional)'});
+ if(res.ok){ttKeep(res.f,res.raw,'Maddox');TT.msg='Read in '+(res.ms/1000).toFixed(1)+' s'}
  else{if(!res.skip)TT.fails++;TT.msg=res.err+(TT.fails>=3?' · Auto-read paused after 3 misses in a row; tap Read now to try again':'');
   if(st.rec&&!res.skip)(st.rec.tt=st.rec.tt||[]).push({t:Date.now(),f:null,err:res.err});
   if(!res.skip)log('Trans temp: '+res.err)}
  if(manual&&!res.ok)toast(res.err);
  ttDraw();
 }
+const ago=at=>{const a=Math.round((Date.now()-at)/1000);return a<90?a+' s ago':Math.round(a/60)+' min ago'};
+// A big number is always a current one. Anything older is blank, with the last value and its age in small print.
 function ttDraw(){
- const c=$('ttCard');if(!c)return;const show=ttOk()||TT.at;c.hidden=!show;if(!show)return;
- $('ttNum').textContent=TT.f==null?'–':TT.f.toFixed(0);
- const a=TT.at?Math.round((Date.now()-TT.at)/1000):null;
- $('ttAge').textContent=TT.running?'reading…':a==null?'not read yet':a<90?a+' s ago':Math.round(a/60)+' min ago';
- $('ttNum').classList.toggle('wait',a!=null&&a>TT.every*3);
+ const c=$('ttCard');if(!c)return;const show=ttOk()||TT.at||LP.at;c.hidden=!show;if(!show)return;
+ const el=isElm()||!!LP.at,eng=engineRunning(),live=isElm()&&TT.on,idle=!st.elm?'not connected':eng===false?'engine off':'not read yet';c.classList.toggle('haslp',el);
+ const put=(num,sub,on,val,[cls,txt],last)=>{$(num).textContent=on?val:'–';$(num).className='num '+(on?cls:'');$(sub).textContent=on?txt:last||idle;$(sub).className='sub '+(on?cls:'')};
+ const f=ttFresh(TT.at),p=ttFresh(LP.at);
+ put('ttNum','ttAge',f,TT.f==null?'':TT.f.toFixed(0),TT.f==null?['','']:ttState(TT.f),TT.at?`last ${TT.f.toFixed(0)} °F, ${ago(TT.at)}`:'');
+ if(f&&!isElm())$('ttAge').textContent+=' · '+ago(TT.at);if(TT.running&&!isElm())$('ttAge').textContent='reading…';
+ $('lpBox').hidden=!el;put('lpNum','lpAge',p,LP.psi,lpLow()?['warm',`Low: ${LP.want-LP.psi} under the ${LP.want} requested`]:['',`${LP.want} requested`],LP.at?`last ${LP.psi} psi, ${ago(LP.at)}`:'');
  const h=TT.hist;$('ttSpark').innerHTML=h.length>1?`<polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h)-1,Math.max(...h)+1)}"/>`:'';
- const eng=engineRunning();
- $('ttMsg').textContent=TT.msg||(eng===false?'Waiting for the engine to run.':ttNote());
+ $('ttEveryBox').hidden=isElm();$('ttLiveTxt').hidden=!isElm();
+ $('ttMsg').textContent=TT.msg||(live&&(TT.fails>=3||LP.fails>=3)?(TT.fails>=3?'Trans temp':'Pressure')+' is not answering. Trying again every 15 s.':eng===false&&st.elm?'Waiting for the engine to run.':ttNote());
  $('ttNow').disabled=TT.running||!ttOk();
 }
 $('ttAuto').checked=TT.on;$('ttEvery').value=String(TT.every);
-$('ttAuto').addEventListener('change',e=>{TT.on=e.target.checked;ls.set('dakTTAuto',TT.on);if(TT.on)TT.fails=0;TT.msg='';ttDraw()});
+$('ttAuto').addEventListener('change',e=>{TT.on=e.target.checked;ls.set('dakTTAuto',TT.on);if(TT.on)TT.fails=LP.fails=0;TT.msg='';ttDraw()});
 $('ttEvery').addEventListener('change',e=>{TT.every=+e.target.value||60;ls.set('dakTTEvery',TT.every)});
 $('ttNow').addEventListener('click',()=>{TT.fails=0;ttRead(true)});
 setInterval(()=>{
  ttDraw();
- if(!TT.on||!ttOk()||TT.running||st.pause||st.busy||st.scanning||!st.polling||TT.fails>=3)return;
+ if(!TT.on||!ttOk()||isElm()||TT.running||st.pause||st.busy||st.scanning||!st.polling||TT.fails>=3)return;
  if(st.keyOff||st.elm.down||!st.connAt||Date.now()-st.connAt<20000)return; // let the startup code/monitor reads finish first
- if(Date.now()-TT.last<(st.elm.kind==='innova'?TT.every:Math.min(TT.every,30))*1000)return;
+ if(Date.now()-TT.last<TT.every*1000)return;
  if(engineRunning()===false)return;
  ttRead(false);
 },1000);
@@ -609,7 +647,7 @@ function groups(){
  const keys=active();const g=[...new Set(O.PIDS.map(p=>p.group))];
  $('groups').innerHTML=keys.length?g.map(c=>{const l=O.PIDS.filter(p=>p.group===c&&keys.includes(p.key));return l.length?`<div class="grp"><h3>${c}</h3><div class="dense">${l.map(p=>`<div class="cell"><span class="lab">${p.label} <span class="kind k-${p.kind}" title="${esc(p.src)}">${p.kind}</span></span>${st.vals[p.key]==null&&st.elm?`<span class="num wait">waiting…</span><div class="mm">read in turn, every few seconds</div></div>`:`<span class="num">${fmt(p.key,st.vals[p.key])}</span><span class="u">${p.unit}</span><div class="mm">${mm(p.key)}${age(p.key)}</div></div>`}`).join('')}</div></div>`:''}).join(''):'<p class="empty">No sensors picked. Choose some under Sensors.</p>';
 }
-function ess(){$('ess').innerHTML=E.map(k=>{const p=K(k),h=st.hist[k]||[],on=!st.sup||st.sup.has(p.pid);return `<div class="cell${on?'':' off'}"><span class="lab">${p.label}</span><span class="num">${on?fmt(k,st.vals[k]):'–'}</span><span class="u">${p.unit}</span>${on?`<svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h),Math.max(...h))}"/></svg>`:'<div class="mm">Truck does not report this</div>'}</div>`}).join('')}
+function ess(){$('ess').innerHTML=E.map(k=>{const p=K(k),h=st.hist[k]||[],on=!st.sup||st.sup.has(p.pid);return `<div class="cell${on?'':' off'}"><span class="lab">${p.label}</span><span class="num">${on&&Date.now()-(st.ts[k]||0)<20000?fmt(k,st.vals[k]):'–'}</span><span class="u">${p.unit}</span>${on?`<svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h),Math.max(...h))}"/></svg>`:'<div class="mm">Truck does not report this</div>'}</div>`}).join('')}
 function mult(){const box=$('mult');const w=Math.max(200,(box.clientWidth||600)-140);const C=['var(--red)','var(--ink)'];
  box.innerHTML=LANES.map(([n,ks])=>{const use=ks.filter(isOn);const all=use.flatMap(k=>st.hist[k]||[]);const mn=Math.min(...all),mx=Math.max(...all);
   return `<div class="lane"><div class="k">${n}<b>${use.length?use.map(k=>fmt(k,st.vals[k])).join(' / '):'–'}</b></div>${use.length?`<svg viewBox="0 0 ${w} 56" preserveAspectRatio="none">${use.map((k,i)=>`<polyline fill="none" stroke="${C[i]}" stroke-width="2" points="${pts(st.hist[k]||[],w,56,mn,mx)}"/>`).join('')}</svg>`:'<span class="sub">Not picked or not offered by the truck</span>'}</div>`}).join('')}
@@ -730,7 +768,8 @@ function csv(l){
  const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
  const marks=[...(l.marks||[])].sort((a,b)=>a.t-b.t);
  const rows=l.rows.map(r=>{const m=marks.length&&marks[0].t<=r[0]?marks.shift().note:'';return [loc(r[0]),new Date(r[0]).toISOString(),((r[0]-l.start)/1000).toFixed(1),...r.slice(1).map((v,i)=>v==null?'':typeof v==='number'?v.toFixed(Math.max(K(l.keys[i]).dp??0,1)):v),m]});
- if(l.tt&&l.tt.length){head.push('Trans temp (°F, '+ttSrc(l)+', raw/64, provisional; one read every 30 s to 2 min)');const q2=l.tt.filter(x=>x.f!=null).sort((a,b)=>a.t-b.t);let j=0;rows.forEach((r,i)=>{const t=l.rows[i][0];let v='';while(j<q2.length&&q2[j].t<=t){v=q2[j].f.toFixed(1);j++}r.push(v)})}
+ if(l.tt&&l.tt.length){head.push('Trans temp (°F, '+ttSrc(l)+', raw/64, provisional; blank = no new read)');const q2=l.tt.filter(x=>x.f!=null).sort((a,b)=>a.t-b.t);let j=0;rows.forEach((r,i)=>{const t=l.rows[i][0];let v='';while(j<q2.length&&q2[j].t<=t){v=q2[j].f.toFixed(1);j++}r.push(v)})}
+ if(l.lp&&l.lp.length){head.push('Trans line pressure (psi, request 7E0 21 17, provisional)','Trans line pressure requested (psi)');const q2=l.lp.filter(x=>x.psi!=null).sort((a,b)=>a.t-b.t);let j=0;rows.forEach((r,i)=>{const t=l.rows[i][0];let v=['',''];while(j<q2.length&&q2[j].t<=t){v=[q2[j].psi,q2[j].want];j++}r.push(...v)})}
  head.push('odometer (mi)');rows.forEach((r,i)=>r.push(i===0&&l.odo?l.odo:''));
  const pre=summary(l,true).split('\n').map(x=>'# '+x).join('\n');
  return pre+'\n# ---- recorded data below ----\n'+[head,...rows].map(r=>r.map(x=>q(String(x))).join(',')).join('\n');
@@ -748,6 +787,7 @@ function json(l){
   samples_note:'samples = every single reading with its exact time: [milliseconds after start, sensor key, value]. RPM here is PID 0C from the engine computer.',samples:l.samples||null,
   marks:marks.map(m=>({t:loc(m.t),s:+((m.t-l.start)/1000).toFixed(1),note:m.note})),
   trip:l.trip||null,trans_temp_note:l.tt?ttSrc(l)+'; f = raw/64 °F (provisional); f null = the read failed (see err)':undefined,trans_temp:l.tt?l.tt.map(x=>({t:loc(x.t),s:+((x.t-l.start)/1000).toFixed(1),f:x.f,raw:x.raw??null,err:x.err||null})):null,
+  line_pressure_note:l.lp?LP_ELM.name+'; '+LP_ELM.formula+'; psi null = the read failed (see err)':undefined,line_pressure:l.lp?l.lp.map(x=>({s:+((x.t-l.start)/1000).toFixed(1),psi:x.psi,requested:x.want??null,duty_pct:x.duty??null,raw:x.raw??null,err:x.err||null})):null,
   codes:l.codes||null,monitors:l.mon||null,info:l.info||null,
   tests:l.tests||null,requests:l.reqs||null,idle_profiles:l.idle||null,health:l.health||null,page_version:l.ver||null,adapter_firmware:l.fw||null,report:summary(l,true),connection_log:l.clog||null,raw_frames:l.trace||null},null,1);
 }
@@ -773,6 +813,7 @@ function summary(l,full){
   l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);lines.push(pad(p.label,36)+(s.length?[...new Set(s)].join(', '):'no readings'));return}
    const d=p.dp??1;lines.push(pad(p.label+(p.unit?' '+p.unit:''),36)+pad(Math.min(...v).toFixed(d),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(d),10)+pad(Math.max(...v).toFixed(d),10)+pad(v.length,10)+(v.length>1?Math.round(((l.end||Date.now())-l.start)/1000/v.length)+' s':'–'))});
   if(l.tt&&l.tt.length){const v=l.tt.filter(x=>x.f!=null).map(x=>x.f);lines.push(pad('Trans temp °F (raw/64)',36)+(v.length?pad(Math.min(...v).toFixed(1),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(1),10)+pad(Math.max(...v).toFixed(1),10)+pad(v.length,10)+(l.tt.length-v.length?(l.tt.length-v.length)+' failed reads':''):'no readings ('+l.tt.length+' failed reads)'))}
+  if(l.lp&&l.lp.length){const v=l.lp.filter(x=>x.psi!=null),a=v.map(x=>x.psi);lines.push(pad('Trans line pressure psi (provisional)',36)+(v.length?pad(Math.min(...a),10)+pad((a.reduce((x,y)=>x+y,0)/a.length).toFixed(0),10)+pad(Math.max(...a),10)+pad(a.length,10)+`furthest below the request: ${Math.max(0,...v.map(x=>x.want-x.psi))} psi`:'no readings ('+l.lp.length+' failed reads)'))}
   if(l.trip&&window.AUTO){const t=AUTO.lines(l);if(t.length)lines.push('','TRIP AND TESTS',...t)}
   if(l.marks&&l.marks.length){lines.push('');lines.push('Marks and gaps: '+l.marks.slice().sort((a,b)=>a.t-b.t).map(m=>`${loc(m.t).slice(11)} ${m.note}`).join('; '))}}
  else{lines.push('Live readings right now'+(st.demo?' · DEMO DATA':''));lines.push('');active().forEach(k=>lines.push(pad(K(k).label,30)+fmt(k,st.vals[k])+' '+K(k).unit))}
