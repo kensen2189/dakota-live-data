@@ -10,7 +10,10 @@
 <style>
 .xw{max-width:640px;margin:auto;padding:14px;display:grid;gap:12px}
 .live{position:sticky;top:0;z-index:4;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
-.live b{font-size:19px;line-height:1.25;display:block}#reqTxt{font-size:14px;color:var(--dim);min-height:21px}
+.live b{font-size:19px;line-height:1.25;display:block}#health{font-weight:600;font-size:15px;padding-bottom:6px}#health::before{content:"";display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:8px;background:var(--dim)}
+#health.good::before{background:var(--ok)}#health.warn::before{background:var(--warn)}#health.bad{color:var(--red)}#health.bad::before{background:var(--red)}
+#away{width:100%;text-align:left;padding:12px;font-size:16px;white-space:normal}#away.bad{border-color:var(--red)}#away.good{border-color:var(--ok)}
+#reqTxt{font-size:14px;color:var(--dim);min-height:21px}
 .vals{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 10px;margin-top:4px}
 .vals div{font-size:13px;color:var(--dim)}.vals span{display:block;font:600 24px/1.1 "Barlow Condensed",sans-serif;color:var(--ink)}
 .bigb{width:100%;font-size:21px;padding:16px 12px}
@@ -33,11 +36,13 @@ summary{cursor:pointer;font-weight:600}
 </style>
 </head>
 <body>
-<header><div class="top"><h1>First night <span>v3</span></h1><a href="./" style="margin-left:auto;color:#c3c9d2">DakotaScan</a></div></header>
+<header><div class="top"><h1>First night <span>v4</span></h1><a href="./" style="margin-left:auto;color:#c3c9d2">DakotaScan</a></div></header>
 <div class="xw">
- <div class="live"><b id="nowTxt" role="status">Ready.</b><div id="reqTxt"></div><div class="vals" id="vals"></div></div>
+ <div class="live"><div id="health" class="idle">Not recording</div><b id="nowTxt" role="status">Ready.</b><div id="reqTxt"></div><div class="vals" id="vals"></div></div>
  <button class="bigb pri" id="goBtn">Connect</button>
  <button class="bigb pri" id="relinkBtn" hidden>Tap to pick the scanner again</button>
+ <button id="away" hidden></button>
+ <button class="bigb" id="newBtn" hidden style="font-size:18px;padding:12px">Save and start a new recording</button>
  <div id="steps"></div>
  <div class="card"><h3 style="margin:0 0 6px">Tests</h3><div id="tests"></div></div>
  <details class="card" id="sensBox" open><summary id="sensT">Sensors</summary><div id="sens"></div></details>
@@ -50,5 +55,5 @@ summary{cursor:pointer;font-weight:600}
   <button id="resetBtn">Delete this recording</button></details>
 </div>
 <script src="obd.js?v=38"></script>
-<script src="firstnight.js?v=3"></script>
+<script src="firstnight.js?v=4"></script>
 </body></html>

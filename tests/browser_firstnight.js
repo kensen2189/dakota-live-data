@@ -56,10 +56,21 @@ const early=async()=>{const p=await open({});await set(p,{key:1});await go(p);aw
  await set(p,{key:1,run:1});await p.evaluate(()=>{window.__fn.D.start-=3*3600e3});await go(p);ok(await phase(p,'warm'),'connects with the engine already running');await p.waitForTimeout(800);
  const s=await p.evaluate(()=>[document.querySelectorAll('#old button').length,window.__fn.D.samples.length]);ok(s[0]===1&&s[1]<n+50,'a later outing starts a new recording, the old one is kept');
  await end(p);const [f]=await Promise.all([p.waitForEvent('download'),p.click('#old button')]);ok(JSON.parse(fs.readFileSync(await f.path())).samples.length===n,'old recording downloads complete');ok(!p.errs.length,'no page errors '+p.errs.join(' | '))};
+// Away from the page while driving: once with readings still arriving, once with the page frozen by the phone. Then a restart mid-drive.
+const away=async()=>{const p=await open({});await set(p,{key:1,run:1,spd:50});await go(p);await phase(p,'drive');await p.waitForTimeout(700);
+ const vis=h=>p.evaluate(h=>{Object.defineProperty(document,'hidden',{value:h,configurable:true});document.dispatchEvent(new Event('visibilitychange'))},h);
+ ok(/Readings are arriving/.test(await p.textContent('#health')),'status: '+await p.textContent('#health'));
+ await vis(true);await p.waitForTimeout(3500);await vis(false);await p.waitForTimeout(100);ok(/kept recording the whole time/.test(await p.textContent('#away')),await p.textContent('#away'));
+ await vis(true);await p.evaluate(()=>{const t=Date.now();while(Date.now()-t<7000);});await vis(false);await p.waitForTimeout(100);ok(/No readings for 0:0[67]/.test(await p.textContent('#away')),await p.textContent('#away'));
+ await p.waitForTimeout(1500);await shot(p,'8');const n=(await D(p)).samples.length,links=await p.evaluate(()=>window.__elmTx.filter(x=>x==='ATD').length);await p.click('#newBtn');await p.waitForFunction(n=>window.__fn.D.samples.length>5&&window.__fn.D.samples.length<n,n,{timeout:8000}).catch(()=>{});await p.waitForTimeout(500);
+ const s=await p.evaluate(()=>[window.__fn.S.phase,window.__fn.D.samples.length,document.querySelectorAll('#old button').length,window.__elmTx.filter(x=>x==='ATD').length]);ok(s[0]==='drive'&&s[1]>5&&s[1]<n&&s[2]===1&&s[3]===links,'new recording mid-drive, still connected, old one kept ('+s+')');
+ await p.evaluate(()=>{window.__dropTries=1e6;window.__fakeDrop()});await p.waitForTimeout(900);ok(/disconnected/.test(await p.textContent('#health'))&&await p.isVisible('#relinkBtn'),'status: '+await p.textContent('#health')+', and a button to pick it again');
+ await p.evaluate(()=>{window.__dropTries=0});await p.waitForTimeout(1500);ok(/Readings are arriving/.test(await p.textContent('#health'))&&!await p.isVisible('#relinkBtn'),'and back to recording by itself');
+ await end(p);ok(!p.errs.length,'no page errors '+p.errs.join(' | '))};
 const poor=async()=>{const p=await open({clone:1});
  // tonight's v2 recording, as it is stored on Ken's phone
  await p.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('dakFirstNight',1);r.onsuccess=()=>{const t=r.result.transaction('s','readwrite');t.objectStore('s').put({page:'DakotaScan first night',ver:'firstnight-2',start:Date.now()-2e6,step:4,status:{s1:'done'},samples:[[1990000,'rpm',800],[1990100,'ect',150]],raw:[],feed:[[Date.now(),'✓','v2 line']],enh:{},marks:[],sup:['0C','42'],codes:[{t:1,stored:[],pending:[],permanent:[]}],mode06:[{t:1,recs:[]}],crankLow:10.69,startAt:67819,rest:11.91,found:[{hdr:'7E0',req:'2101',reads:[{t:1,raw:'61 01 00'}]}]},'cur');t.oncomplete=()=>{r.result.close();ok()}}}));
  await load(p,{clone:1});await p.waitForFunction(()=>window.__fn.D.samples.length===2,null,{timeout:5000}).catch(()=>{});let d=await D(p);ok(d.samples.length===2&&d.summary.some(x=>/10\.69/.test(x)),'v2 recording opens in v3');
  await set(p,{key:1,run:1});await go(p);ok(await phase(p,'warm'),'poor clone: connects');await p.waitForTimeout(3000);d=await D(p);ok(d.samples.length>30&&d.samples[0][2]===800,'poor clone: adds to the v2 recording');ok(await end(p),'poor clone: finish');ok(!p.errs.length,'no page errors '+p.errs.join(' | '))};
-await Promise.all([main(),early(),poor()].map(x=>x.catch(e=>ok(false,'crashed: '+e.message.slice(0,300)))));
+await Promise.all([main(),early(),poor(),away()].map(x=>x.catch(e=>ok(false,'crashed: '+e.message.slice(0,300)))));
 console.log(fails?'FAILED '+fails:'ALL PASSED');await b.close();srv.close()})();

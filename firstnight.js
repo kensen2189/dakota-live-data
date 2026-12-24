@@ -3,7 +3,7 @@
 // Every command passes OBD.checkTest (read-only list), so nothing here can clear codes, run Mode 08 or write adapter memory.
 (()=>{
 const O=window.OBD,$=id=>document.getElementById(id),K=k=>O.BY_KEY[k];
-const VER='firstnight-3';
+const VER='firstnight-4';
 const SC=()=>window.__fnScale||1;                      // tests run the schedule faster with this
 const wait=ms=>new Promise(r=>setTimeout(r,ms/SC()));
 const clk=()=>performance.now()*SC();                   // schedule time; samples always carry real time
@@ -81,7 +81,7 @@ async function relink(){
   if(S.stopAll)throw new Error('stopped');
   if(!S.picking)try{const tr=S.tr;await limit(tr.reconnect(),12000);if(S.picking||S.tr!==tr)continue;S.elm.buf='';S.linked=true;S.timeouts=0;await setup();
    if((await S.elm.send('ATI',3000)).length)break;S.linked=false}catch(e){if(!S.picking)S.linked=false}
-  if(n>=8)$('relinkBtn').hidden=false;
+  if(n>=2)$('relinkBtn').hidden=false;
   await wait(1500)}
  $('relinkBtn').hidden=true;mark('reconnected');say('✓','Scanner is back.');doing(was)}
 $('relinkBtn').addEventListener('click',async()=>{S.picking=true;try{await openLink();await S.elm.hello();await setup();$('relinkBtn').hidden=true}catch(e){S.linked=false;say('✗','Could not reconnect: '+e.message)}S.picking=false});
@@ -223,10 +223,15 @@ async function waitForKey(n){                            // key off: measure the
  for(let i=0;i<4;i++)await cycle();
  if(S.phase==='off'&&!S.quiet){await cycle();await cycle()}}
 
+// Puts the current recording away (it stays in this browser) and starts an empty one. The scanner stays connected.
+async function newRecording(){const old=D;await tx('readwrite',s=>s.put(old,'old-'+old.start));
+ D=fresh();D.sup=old.sup;D.proto=old.proto;D.hw=old.hw;S.moving=0;S.low=null;S.gaps=[];S.seen={[S.phase]:true};S.away=null;await save();listOld();
+ say('▶','New recording started. The last one is saved under Older recordings.');if(S.running)mark('phase: '+PHASES.find(x=>x.id===S.phase).title)}
 async function run(){
  let n=0,lastX=0,lastTT=-1e9,lastMovers=clk(),offAt=0,said=false,reminded=0;
  S.phase='off';S.seen={off:true};S.since=clk();S.engineAt=0;S.sawOff=false;S.moving=0;S.quiet=0;S.runs=S.stops=0;S.low=null;S.vals={};S.ts={};
  while(!S.finish){
+  if(S.renew){S.renew=false;try{await newRecording();lastTT=-1e9;lastX=0;said=false}catch(e){say('✗','Could not start a new recording: '+e.message+'. This one carries on.')}}
   if(S.phase==='off'){offAt=offAt||clk();try{await solid(()=>waitForKey(n++))}catch(e){if(S.stopAll)throw e;await O.sleep(500)}
    if(S.phase==='off'&&clk()-offAt>15*MIN){say('…','No answer from the truck for 15 minutes, so I stopped.');break}continue}
   offAt=0;await cycle();if(S.phase==='off')continue;
@@ -282,12 +287,27 @@ async function listOld(){try{const ks=(await tx('readonly',s=>s.getAllKeys())).f
 
 // ---------------- screen ----------------
 let wl=null;async function wake(){try{if(navigator.wakeLock&&(!wl||wl.released))wl=await navigator.wakeLock.request('screen')}catch(e){}}
-document.addEventListener('visibilitychange',()=>{if(S.running)mark(document.hidden?'page hidden':'page visible');if(!document.hidden&&S.running)wake()});
+// Coming back to the page: work out from the readings themselves what was recorded meanwhile, and say so.
+let left=0;
+document.addEventListener('visibilitychange',()=>{if(!S.running)return;mark(document.hidden?'page hidden':'page visible');if(document.hidden){left=Date.now();return}
+ wake();if(left){const from=left-D.start,to=Date.now()-D.start;left=0;S.away=awayText(from,to);if(S.away)say(S.away.lost?'✗':'✓',S.away.text);draw()}});
+const mmss=ms=>`${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}`;
+function awayText(from,to){if(to-from<3000)return null;const ts=[from];for(let i=D.samples.length-1;i>=0&&D.samples[i][0]>=from;i--)ts.push(D.samples[i][0]);ts.push(to);ts.sort((a,b)=>a-b);
+ let lost=0;for(let i=1;i<ts.length;i++)if(ts[i]-ts[i-1]>5000)lost+=ts[i]-ts[i-1];
+ return {lost,text:lost?`You were away for ${mmss(to-from)}. No readings for ${mmss(lost)} of that, and the recording shows it as a gap.`:`You were away for ${mmss(to-from)}. It kept recording the whole time.`}}
+// Is it really reading? Judged only by when the last sensor value arrived.
+function health(){if(!S.running)return ['idle',D.samples.length?'Not recording. Your last recording is saved.':'Not recording'];
+ const last=D.samples.length?Date.now()-D.start-D.samples.at(-1)[0]:null,ago=last==null?'':last<60000?`${Math.round(last/1000)} s ago`:`${mmss(last)} ago`;
+ if(!S.linked)return ['bad','Scanner disconnected, reconnecting. '+(ago?`Last reading ${ago}`:'')];
+ if(S.phase==='off')return ['warn','Connected, waiting for the truck. '+(ago?`Last reading ${ago}`:'')];
+ if(last==null||last<4000)return ['good','Recording. Readings are arriving'];
+ return last<20000?['warn',`Busy with a test. Last reading ${ago}`]:['bad',`Nothing is arriving. Last reading ${ago}`]}
 $('steps').innerHTML=PHASES.map(p=>`<div class="step" id="p_${p.id}"><h2>${p.title}</h2><p>${p.text}</p><div class="bar"><i></i></div><div class="pt"></div></div>`).join('');
 const ICON={ok:'✓',bad:'✗',run:'…',wait:'○'};
 const put=(id,h)=>{const e=$(id);if(e._h!==h){e._h=h;e.innerHTML=h}},txt=(id,t)=>{const e=$(id);if(e.textContent!==t)e.textContent=t};
 function draw(){
  const v=S.vals,o=k=>isNew(k,30000)&&v[k]!=null,run=!!S.running,seen=S.seen||{};
+ {const [c,t]=health();$('health').className=c;txt('health',t)}$('away').hidden=!S.away;if(S.away){$('away').className=S.away.lost?'bad':'good';txt('away',S.away.text)}$('newBtn').hidden=!D.samples.length;
  txt('nowTxt',S.now);txt('reqTxt',S.req?'Asking for '+S.req:run&&S.phase!=='off'?'Reading sensors':'');
  put('vals',[['RPM',o('rpm')?v.rpm.toFixed(0):'–'],['Volts',o('volt')?f2(v.volt):'–'],['Coolant',o('ect')?v.ect.toFixed(0)+'°':'–'],['Trans',S.tt!=null&&Date.now()-S.ttAt<120000?S.tt.toFixed(0)+'°':'–']].map(x=>`<div>${x[0]}<span>${x[1]}</span></div>`).join(''));
  $('goBtn').hidden=run;$('goBtn').textContent=D.samples.length?'Connect and carry on':'Connect';$('finBtn').hidden=!run;
@@ -304,6 +324,8 @@ function drawFeed(){put('feed',D.feed.slice(-80).reverse().map(f=>`<div><small>$
 $('goBtn').addEventListener('click',start);
 $('finBtn').addEventListener('click',()=>{S.finish=true;doing('Finishing');if(!S.linked)S.stopAll=true});
 $('dlBtn').addEventListener('click',()=>download(D));
+$('away').addEventListener('click',()=>{S.away=null;draw()});
+$('newBtn').addEventListener('click',async()=>{if(S.running){S.renew=true;doing('Starting a new recording')}else{try{await newRecording();doing('New recording ready. Tap Connect.')}catch(e){say('✗','Could not start a new recording: '+e.message);doing('Could not start a new recording. Download this one first.')}draw()}});
 $('old').addEventListener('click',async e=>{const k=e.target.dataset.k;if(k)download(await tx('readonly',s=>s.get(k)))});
 $('resetBtn').addEventListener('click',async()=>{if(S.running){say('…','Tap Finish first.');return}const b=$('resetBtn');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete this recording';return}
  D=fresh();S.vals={};S.ts={};S.seen={};S.tt=null;await save();b.dataset.sure='';b.textContent='Delete this recording';doing('Ready.');drawFeed()});
