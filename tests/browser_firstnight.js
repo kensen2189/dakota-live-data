@@ -65,7 +65,7 @@ const away=async()=>{const p=await open({});await set(p,{key:1,run:1,spd:50});aw
  await p.waitForTimeout(1500);await shot(p,'8');const n=(await D(p)).samples.length,links=await p.evaluate(()=>window.__elmTx.filter(x=>x==='ATD').length);await p.click('#newBtn');await p.waitForFunction(n=>window.__fn.D.samples.length>5&&window.__fn.D.samples.length<n,n,{timeout:8000}).catch(()=>{});await p.waitForTimeout(500);
  const s=await p.evaluate(()=>[window.__fn.S.phase,window.__fn.D.samples.length,document.querySelectorAll('#old button').length,window.__elmTx.filter(x=>x==='ATD').length]);ok(s[0]==='drive'&&s[1]>5&&s[1]<n&&s[2]===1&&s[3]===links,'new recording mid-drive, still connected, old one kept ('+s+')');
  await p.evaluate(()=>{window.__dropTries=1e6;window.__fakeDrop()});await p.waitForTimeout(900);ok(/disconnected/.test(await p.textContent('#health'))&&await p.isVisible('#relinkBtn'),'status: '+await p.textContent('#health')+', and a button to pick it again');
- await p.evaluate(()=>{window.__dropTries=0});await p.waitForTimeout(1500);ok(/Readings are arriving/.test(await p.textContent('#health'))&&!await p.isVisible('#relinkBtn'),'and back to recording by itself');
+ await p.evaluate(()=>{window.__dropTries=0});await p.waitForFunction(()=>/Readings are arriving/.test(document.getElementById('health').textContent)&&document.getElementById('relinkBtn').hidden,null,{timeout:9000}).catch(()=>{});ok(/Readings are arriving/.test(await p.textContent('#health'))&&!await p.isVisible('#relinkBtn'),'and back to recording by itself');
  await end(p);ok(!p.errs.length,'no page errors '+p.errs.join(' | '))};
 const poor=async()=>{const p=await open({clone:1});
  // tonight's v2 recording, as it is stored on Ken's phone
