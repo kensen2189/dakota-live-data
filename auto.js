@@ -9,9 +9,9 @@ const clk=()=>performance.now()*(window.__autoScale||1);           // tests run 
 const wait=ms=>new Promise(r=>setTimeout(r,ms/(window.__autoScale||1)));
 const hx=n=>n.toString(16).toUpperCase().padStart(2,'0'),f2=v=>v==null?'–':v.toFixed(2);
 const MIN=60000,PARKED=45000,LEG=.2;                                // stopped this long counts as parked; a drive is at least this many miles
-// Service 21 ids the engine computer answered on Dec 23 2026. MOVED ones changed while the engine warmed up. What they mean is not known.
+// Service 21 ids the engine computer answered on Dec 23 2026. The 70 MOVED ones changed between a cold and a hot engine. What they mean is not known.
 const FOUND='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1D 1E 1F 20 22 23 25 26 27 2B 2C 2D 2E 2F 30 31 32 35 36 37 38 39 3A 3B 3C 3D 3F 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 64 66 67 6C 6D 6E 6F 70 71 72 75 77 79 7B E0 E1 E5 EA'.split(' ').map(x=>'21'+x);
-const MOVED='10 11 17 18 20 2D 3A 44 45 46 47 48'.split(' ').map(x=>'21'+x);
+const MOVED='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 13 17 18 1A 1D 20 26 27 2C 2D 2F 3A 3B 3C 3D 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4F 50 52 53 54 55 56 57 58 59 5A 5B 5F 60 61 64 66 6D 6E 6F 70 71 72 79 7B EA'.split(' ').map(x=>'21'+x);
 
 const elm=()=>!!(st.elm&&st.elm.live);
 const A=window.AUTO={hold:false,phase:'off',since:0,recId:0,running:null,force:null,skipPre:false,leg:0,low:null,sawOff:false,engineAt:0,lastMove:0,away:null,
@@ -67,7 +67,7 @@ async function idle(ctx){const t0=Date.now()-ctx.rec.start,end=clk()+45000;
  while(clk()<end){const r=fresh('rpm');if(r!=null&&r<300)throw new Error('the engine is off, so there is no idle to check');ctx.say(Math.max(0,Math.ceil((end-clk())/1000))+' s left, foot off the gas');await breathe(ctx,300)}
  const s=k=>ctx.rec.samples.filter(x=>x[1]===k&&x[0]>=t0).map(x=>x[2]).sort((a,b)=>a-b),r=s('rpm'),v=s('volt');if(r.length<10)throw new Error('not enough RPM readings');
  const med=r[r.length>>1];return `about ${Math.round(med)} rpm, ${Math.round(r[0])} to ${Math.round(r[r.length-1])}`+(v.length?`, ${f2(v[v.length>>1])} V`:'')+`, from ${r.length} readings`}
-async function tt(ctx){await ttRead(true);if(!(TT.at&&Date.now()-TT.at<20000))throw new Error(TT.msg||'no answer');return `${TT.f.toFixed(0)} °F (unconfirmed)${st.vals.ect!=null?', coolant '+Math.round(st.vals.ect)+' °F':''}`}
+async function tt(ctx){await ttRead(true);if(!(TT.at&&Date.now()-TT.at<20000))throw new Error(TT.msg||'no answer');return `${TT.f.toFixed(0)} °F${st.vals.ect!=null?', coolant '+Math.round(st.vals.ect)+' °F':''}`}
 const ITEMS={
  volts:['Battery, key on',keyVolts],codes:['Trouble codes',codes],m6:['Misfire counts and self-tests',mode06,1],finds:['Unknown readings that move',c=>readFinds(c,MOVED),1],
  idleP:['Idle check',idle],codesP:['Trouble codes',codes],m6P:['Misfire counts and self-tests',mode06,1],ttP:['Transmission temp, hot',tt],findsP:['All 103 unknown readings, hot',c=>readFinds(c,FOUND),1]};
@@ -118,7 +118,7 @@ function follow(){
  if(A.stops>=3)enter('pre');else if(A.runs>=2)enter('warm')}
 // Which list is due right now, if any.
 function due(){
- if(!trip()||!st.elm||st.elm.down||st.keyOff||st.busy||st.scanning||st.pause||(fresh('spd',8000)||0)>3)return null;const c=clk();
+ if(G||!trip()||!st.elm||st.elm.down||st.keyOff||st.busy||st.scanning||st.pause||(fresh('spd',8000)||0)>3)return null;const c=clk();
  if(A.force)return left(A.force).length?A.force:(A.force=null);
  if(!A.want()||c-(A.last||0)<1500)return null;
  if(A.phase==='post')return left('post').length?'post':null;
@@ -129,7 +129,7 @@ function due(){
  return null}
 setInterval(()=>{try{follow();if(!A.running){const p=due();if(p){A.list=p;item(left(p)[0])}}
  const T=trip();if(T&&!A.done&&T.postRuns&&!left('post').length&&A.phase==='post'){A.done=true;alertDone(true,'Post-drive tests are done. Turn the truck off whenever you like.')}if(A.phase==='drive')A.done=false;
- parkWatch()}catch(e){console.error(e)}},250);
+ parkWatch();driveFinds()}catch(e){console.error(e)}},250);
 setInterval(draw,700);
 
 // ---------- by hand ----------
@@ -161,15 +161,16 @@ function now(){
  if(A.phase==='drive'){const s=c-A.lastMove;return fresh('spd')===0&&A.leg>=LEG&&s>4000&&A.want()?`Stopped. Post-drive tests start in ${Math.max(0,Math.ceil((PARKED-s)/1000))} s if you stay parked, or tap Start now.`:'Recording the drive. No need to touch the phone.'}
  if(A.phase==='post')return left('post').length?'Running the post-drive tests. Leave the engine running.':'All done. Turn the truck off. It saves by itself.';
  return 'Reading the truck…'}
-let sig='';
+// Buttons and test lines are replaced only when they change, each on their own: replacing a button while a finger is on it loses the tap.
+const seen={};const fill=(id,h)=>{if(seen[id]!==h){seen[id]=h;$(id).innerHTML=h}};
+for(const p of ['pre','drive','post'])$('autoBody').insertAdjacentHTML('beforeend',`<div class="aup" id="au_${p}"><div class="auh"><div id="au_${p}_t"></div><div class="row" id="au_${p}_b"></div></div><div id="au_${p}_r"></div></div>`);
 function draw(){
  const T=trip(),on=p=>A.phase===p||p==='pre'&&A.phase==='warm';$('autoNow').textContent=now();$('autoAway').hidden=!A.away;if(A.away)$('autoAway').textContent=A.away;
- const sec=(p,t,sub,body,btn)=>`<div class="aup${on(p)?' on':''}"><div class="auh"><div><b>${t}</b> <span class="sub">${sub}</span></div><div class="row">${btn}</div></div>${body}</div>`;
+ const sec=(p,t,sub,body,btn)=>{$('au_'+p).classList.toggle('on',!!on(p));fill(`au_${p}_t`,`<b>${t}</b> <span class="sub">${sub}</span>`);fill(`au_${p}_b`,btn);fill(`au_${p}_r`,body)};
  const n=T?Object.keys(T.tests).filter(id=>LIST.pre.includes(id)&&done(id)).length:0,tts=st.rec&&st.rec.tt?st.rec.tt.filter(x=>x.f!=null):[];
- const preOpen=T&&(on('pre')||n),h=sec('pre','1. Pre-drive','key on or idling',preOpen?rows('pre'):'',(T&&left('pre').length&&(on('pre')||A.force==='pre')?'<button data-au="skpre">Skip</button>':'')+`<button data-au="pre">${n?'Run again':'Start now'}</button>`)+
-  sec('drive','2. Drive',T&&T.miles>.05?`${T.miles.toFixed(1)} miles`+(tts.length?` · trans temp ${tts[0].f.toFixed(0)} to ${tts[tts.length-1].f.toFixed(0)} °F`:''):'sensors and trans temp only','',A.phase==='drive'?'':'<button data-au="drive">Skip to the drive</button>')+
-  sec('post','3. Post-drive','right after you park',T&&(T.postRuns||A.force==='post')?rows('post'):'',(T&&T.postRuns&&left('post').length?'<button data-au="skpost">Skip</button>':'')+`<button data-au="post"${A.phase==='drive'?' class="pri"':''}>${T&&T.postRuns&&!left('post').length?'Run again':A.phase==='drive'?"I'm parked, start now":'Start now'}</button>`);
- if(h!==sig){sig=h;$('autoBody').innerHTML=h}}
+ const preOpen=T&&(on('pre')||n);sec('pre','1. Pre-drive','key on or idling',preOpen?rows('pre'):'',(T&&left('pre').length&&(on('pre')||A.force==='pre')?'<button data-au="skpre">Skip</button>':'')+`<button data-au="pre">${n?'Run again':'Start now'}</button>`);
+ sec('drive','2. Drive',T&&T.miles>.05?`${T.miles.toFixed(1)} miles`+(tts.length?` · trans temp ${tts[0].f.toFixed(0)} to ${tts[tts.length-1].f.toFixed(0)} °F`:''):'sensors and trans temp only','',A.phase==='drive'?'':'<button data-au="drive">Skip to the drive</button>');
+ sec('post','3. Post-drive','right after you park',T&&(T.postRuns||A.force==='post')?rows('post'):'',(T&&T.postRuns&&left('post').length?'<button data-au="skpost">Skip</button>':'')+`<button data-au="post"${A.phase==='drive'?' class="pri"':''}>${T&&T.postRuns&&!left('post').length?'Run again':A.phase==='drive'?"I'm parked, start now":'Start now'}</button>`);}
 
 // ---------- away from the page: say from the readings themselves what was recorded meanwhile ----------
 let gone=0;
@@ -189,7 +190,7 @@ let G=null;
 async function guide(k){
  const g=GUIDES[k],txt=$(g.box+'Txt'),btn=$(g.box+'Btn');if(!st.elm||!elm()){toast(st.elm?'This needs the ELM327 scanner':'Connect first');return}
  if(moving()){toast('Stop the truck first');return}const no=g.ready();if(no){txt.textContent=no;tl(g.name+': Not run. '+no);return}
- if(!await needRec())return;if(A.running)A.running.ctx.cancel=false;
+ if(!await needRec())return;
  const rec=st.rec,ctx={e:st.elm,rec},out={kind:k,at:Date.now(),steps:[]};G={k,cancel:false};btn.textContent='Stop';let err=null;
  try{for(let i=0;i<g.steps.length;i++){const [id,say]=g.steps[i];
    await new Promise((ok,bad)=>{G.next=ok;G.stop=()=>bad(new Error('stopped'));txt.innerHTML=`<div class="gd"><span class="sub">${esc(g.intro)}</span><b>Step ${i+1} of ${g.steps.length}: ${esc(say)}</b><button class="pri" data-gn>Done, read it</button></div>`});G.next=null;
@@ -229,6 +230,15 @@ async function parkWatch(){
   if(v>=10){A.parkHits=0;if(is){P.c.shift();ls.set('dakPark',P.c.length?P:null);log(`Park check: ${where(c)} reads the same while driving, so it is not the gear. Dropped.`)}}
   else A.parkHits=is?(A.parkHits||0)+1:0}}catch(e){}
  parkBusy=false}
+
+// While driving: three of the unknown readings every 10 seconds, taking turns, so there is something to compare with speed and RPM.
+// (On Dec 23 all of them were read standing still only.) About half a second each time.
+let dfAt=0,dfN=0,dfBusy=false;
+async function driveFinds(){
+ if(dfBusy||A.phase!=='drive'||!elm()||!trip()||st.elm.down||st.pause||st.keyOff||clk()-dfAt<10000||!((fresh('spd',5000)||0)>3))return;dfAt=clk();dfBusy=true;const T=trip(),rec=st.rec;
+ try{await job(async()=>{for(let i=0;i<3;i++){const req=FOUND[dfN++%FOUND.length],b=await peek(req);if(!b)continue;let x=T.found.find(x=>x.req===req);if(!x)T.found.push(x={req,reads:[]});
+  x.reads.push({t:Date.now()-rec.start,raw:hexs(b),rpm:fresh('rpm'),ect:st.vals.ect??null,spd:fresh('spd')})}},'extra readings','7E0')}catch(e){}
+ dfBusy=false}
 
 // ---------- for the summary and downloads ----------
 function lines(l){const T=l.trip,o=[];if(!T)return o;if(T.restPlug)o.push(`Battery at rest, key off: ${f2(T.restPlug)} V at the scanner (Ken's black clone read about 0.23 V low on Dec 23)`);

@@ -153,7 +153,7 @@ async function poll(){
 // (Measured on Ken's clone Dec 23: about 150 ms per request, at most 27 bytes per answer.) A missed reply only costs that one reading.
 const FAST=['0C','42','0B','11'];
 async function pollElm(){
- const e=st.elm;let n=0,t0=performance.now(),lastRec=0,rot=0,poor=0,multi=!st.demo&&e.can,heard=Date.now();st.keyOff=false;
+ const e=st.elm;let n=0,t0=performance.now(),lastRec=0,rot=0,poor=0,multi=!st.demo&&e.can,heard=Date.now(),base=heard;st.keyOff=false;
  const keep=(p,b)=>{const v=p.dec(...b);if(v===null||v===undefined||Number.isNaN(v)||(p.pid==='0E'&&!(st.vals.rpm>300)))return;
   const k=p.key;st.vals[k]=v;st.ts[k]=heard=Date.now();if(st.rec&&st.rec.samples&&st.rec.samples.length<500000)st.rec.samples.push([st.ts[k]-st.rec.start,k,typeof v==='number'?+v.toFixed(3):v]);
   if(typeof v==='number'){const h=st.hist[k]=st.hist[k]||[];h.push(v);if(h.length>160)h.shift()}n++};
@@ -168,8 +168,8 @@ async function pollElm(){
   if(left.size===pids.length&&!await one(pids[0]))return; // the key is off; that says nothing about the adapter
   if(++poor>=4){multi=false;log('This adapter drops part of grouped answers. Reading sensors one at a time instead.');await e.to('7DF')}};
  while(st.polling&&st.elm===e){
-  if(st.pause){await st.pause;continue}
-  if(e.down){await O.sleep(300);continue}
+  if(st.pause){await st.pause;base=Date.now();continue} // a long test is not a silent truck
+  if(e.down){await O.sleep(300);base=Date.now();continue}
   const prof=st.rec&&st.rec.prof&&st.rec.prof!=='all',keys=prof?st.rec.keys:st.rec?[...new Set([...active(),...st.rec.keys])]:active();
   // Speed, RPM and voltage are always read: the automatic trip works out from them what the truck is doing.
   const all=[...new Set([...(st.demo?[]:['0C','0D','42'].filter(x=>!st.sup||st.sup.has(x))),...keys.map(k=>K(k).pid)])];
@@ -181,7 +181,7 @@ async function pollElm(){
   try{await r}catch(x){if(st.elm!==e)break;if(!e.down){log(x.message);await O.sleep(100)}}
   const now=performance.now();if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
   if(st.rec&&now-lastRec>=1000&&Date.now()-heard<3000){recRow();lastRec=now}
-  st.keyOff=!e.down&&Date.now()-heard>8000;
+  st.keyOff=!e.down&&Date.now()-Math.max(heard,st.keyOff?0:base)>8000;
   if(st.keyOff){if(Date.now()-heard>15*60000){log('No answer from the truck for 15 minutes. Disconnecting to save the battery.');if(st.rec)await recStop();await disconnect();toast('Disconnected. Unplug the scanner to save the battery.');return}await O.sleep(1500)}
  }
 }
@@ -197,9 +197,10 @@ function job(fn,label,hdr='7DF'){const run=async()=>{let done;st.pause=new Promi
 const TT={f:null,at:0,raw:null,hist:[],fails:0,running:false,last:0,msg:'',on:ls.get('dakTTAuto',true),every:ls.get('dakTTEvery',60)};
 const ttOk=()=>st.elm&&(st.elm.kind==='innova'?st.elm.transTemp:!!st.elm.live);
 // ELM327: 7E0 21 18, raw/64. The only trans temp request this truck answers (Dec 23 2026: 46 °F cold, 104 °F after a short drive, always
-// well below coolant). It still has to be seen levelling off on a longer drive, so it stays marked unconfirmed.
+// below coolant, and it dropped from 128 to 113 °F when the truck pulled away, then climbed again, as fluid through a cooler does). Treated as
+// real. The formula comes from another Chrysler, and a fully hot transmission has not been seen yet.
 const TT_ELM=O.ENH.find(d=>d.id==='tt_7e0_2118');
-const ttNote=()=>st.elm&&st.elm.kind!=='innova'?'New scanner: quick read, gauges barely pause. Unconfirmed until a longer drive.':'Each read pauses the other gauges for about 8 seconds. °F = raw/64 (provisional).';
+const ttNote=()=>st.elm&&st.elm.kind!=='innova'?'Quick read, the gauges barely pause. It behaved like the real temperature on the Dec 23 drives (46 to 128 °F). A fully hot reading has not been seen yet.':'Each read pauses the other gauges for about 8 seconds. °F = raw/64 (provisional).';
 async function ttElm(e){const r=await e.enh(TT_ELM);return r.ok?{ok:true,f:r.value,raw:r.raw,ms:0,elm:true}:{ok:false,err:r.err,raw:r.raw,elm:true}}
 function engineRunning(){const t=st.ts.rpm||0;if(Date.now()-t<15000)return st.vals.rpm>300?true:false;return null}
 async function ttRead(manual){
@@ -220,7 +221,7 @@ async function ttRead(manual){
  finally{TT.running=false}
  if(st.elm!==e)return;
  const raws=(res.steps||[]).map(s=>s.label.split(' ')[0]+':'+(s.reply||'none')+' '+s.ms+'ms').join(' | ');
- if(res.elm)reqLog({what:TT_ELM.name+' (unconfirmed)',addr:'7E0',req:'2118',ok:res.ok,value:res.ok?res.f.toFixed(1)+' °F':null,raw:res.raw||null,formula:TT_ELM.formula,err:res.ok?null:res.err});
+ if(res.elm)reqLog({what:TT_ELM.name,addr:'7E0',req:'2118',ok:res.ok,value:res.ok?res.f.toFixed(1)+' °F':null,raw:res.raw||null,formula:TT_ELM.formula,err:res.ok?null:res.err});
  else if(!res.skip)reqLog({what:'Trans temp (Maddox OEM item 0x042B)',addr:'dongle',req:'E1, 47, 48, 40, 41, 61 2B 04, 62 [ref]'+(res.retried?' (then '+res.retried+')':''),ok:!!res.ok,value:res.ok?+res.f.toFixed(1)+' °F':null,raw:raws+(res.raw!=null?' | double '+res.raw:''),err:res.ok?null:res.err,formula:'8-byte double / 64 = °F (provisional)'});
  if(res.ok){TT.f=res.f;TT.raw=res.raw;TT.at=Date.now();TT.fails=0;TT.hist.push(res.f);if(TT.hist.length>120)TT.hist.shift();TT.msg=res.elm?ttNote():'Read in '+(res.ms/1000).toFixed(1)+' s';
   if(st.rec)(st.rec.tt=st.rec.tt||[]).push({t:TT.at,f:+res.f.toFixed(1),raw:res.raw,src:res.elm?'7E0 21 18':'Maddox'});}
@@ -557,10 +558,10 @@ function recKeys(){const pr=PROFILES[$('prof')?$('prof').value:'all']||PROFILES.
 function showSaved(r){const s=$('saved');s.hidden=false;
  const n=ls.get('dakRecCount',0)+1;ls.set('dakRecCount',n);const askOdo=n%3===1;
  s.innerHTML=`<h3>✓ Recording saved</h3><div class="sub">${esc(r.name)} · ${dur(r.end-r.start)} · ${r.keys.length} sensors · ${r.rows.length.toLocaleString()} rows</div>
- <div class="acts"><button class="pri" data-sv="csv">Download everything (CSV)</button><button data-sv="json">JSON</button><button data-sv="share">Share…</button></div>
+ <div class="acts"><button class="pri" data-sv="json">Download everything</button><button data-sv="csv">Spreadsheet (CSV)</button><button data-sv="share">Share…</button></div>
  <div class="acts"><button data-sv="new" id="svNew">Start a new recording</button></div>
  ${askOdo?`<div class="odo"><label>Quick check: what's the odometer right now? <input id="odoIn" inputmode="numeric" placeholder="e.g. 144500"></label> <button data-sv="odo">Save</button></div>`:''}
- <ol class="sub"><li>Tap <b>Download CSV</b>. It saves to your Downloads folder.</li><li>Open your <b>Dakota</b> project in the Claude app, tap <b>+</b>, then attach the file from Downloads.</li><li><b>Share…</b> also works, but the Claude app opens it in a new chat, not your project.</li></ol>`;
+ <ol class="sub"><li>Tap <b>Download everything</b>. It saves to your Downloads folder.</li><li>Open your <b>Dakota</b> project in the Claude app, tap <b>+</b>, then attach the file from Downloads.</li><li><b>Share…</b> also works, but the Claude app opens it in a new chat, not your project.</li></ol>`;
  st.lastLog=r;s.scrollIntoView({behavior:'smooth',block:'center'})}
 $('saved').addEventListener('click',async e=>{const b=e.target.closest('[data-sv]');if(!b)return;const l=st.lastLog;if(!l){toast('Open Logs to find it');return}
  if(b.dataset.sv==='odo'){const v=parseInt(($('odoIn').value||'').replace(/\D/g,''),10);if(!v){toast('Type the miles first');return}l.odo=v;ls.set('dakOdo',{mi:v,at:Date.now()});await db.put(l);b.closest('.odo').innerHTML='<span class="sub">Odometer saved: '+v.toLocaleString()+' mi</span>';toast('Odometer saved');return}
@@ -771,7 +772,7 @@ function summary(l,full){
   lines.push(pad('Sensor',36)+pad('min',10)+pad('avg',10)+pad('max',10)+pad('readings',10)+'every');
   l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);lines.push(pad(p.label,36)+(s.length?[...new Set(s)].join(', '):'no readings'));return}
    const d=p.dp??1;lines.push(pad(p.label+(p.unit?' '+p.unit:''),36)+pad(Math.min(...v).toFixed(d),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(d),10)+pad(Math.max(...v).toFixed(d),10)+pad(v.length,10)+(v.length>1?Math.round(((l.end||Date.now())-l.start)/1000/v.length)+' s':'–'))});
-  if(l.tt&&l.tt.length){const v=l.tt.filter(x=>x.f!=null).map(x=>x.f);lines.push(pad('Trans temp °F (raw/64, unconfirmed)',36)+(v.length?pad(Math.min(...v).toFixed(1),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(1),10)+pad(Math.max(...v).toFixed(1),10)+pad(v.length,10)+(l.tt.length-v.length?(l.tt.length-v.length)+' failed reads':''):'no readings ('+l.tt.length+' failed reads)'))}
+  if(l.tt&&l.tt.length){const v=l.tt.filter(x=>x.f!=null).map(x=>x.f);lines.push(pad('Trans temp °F (raw/64)',36)+(v.length?pad(Math.min(...v).toFixed(1),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(1),10)+pad(Math.max(...v).toFixed(1),10)+pad(v.length,10)+(l.tt.length-v.length?(l.tt.length-v.length)+' failed reads':''):'no readings ('+l.tt.length+' failed reads)'))}
   if(l.trip&&window.AUTO){const t=AUTO.lines(l);if(t.length)lines.push('','TRIP AND TESTS',...t)}
   if(l.marks&&l.marks.length){lines.push('');lines.push('Marks and gaps: '+l.marks.slice().sort((a,b)=>a.t-b.t).map(m=>`${loc(m.t).slice(11)} ${m.note}`).join('; '))}}
  else{lines.push('Live readings right now'+(st.demo?' · DEMO DATA':''));lines.push('');active().forEach(k=>lines.push(pad(K(k).label,30)+fmt(k,st.vals[k])+' '+K(k).unit))}

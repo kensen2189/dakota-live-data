@@ -158,7 +158,7 @@ textarea{resize:vertical}
 button.conok{background:#1e8a50;border-color:#1e8a50;color:#fff}
 body.phone #dash.on{display:flex;flex-direction:column}
 body.phone #liveBtn{order:0}body.phone #ttCard{order:1}body.phone #dash .p-only{order:2;margin-bottom:14px}
-body.phone #dash .rec{order:3}body.phone #saved{order:4}body.phone #alert{order:5}
+body.phone #dash .rec{order:3}body.phone #saved{order:0}body.phone #alert{order:5}
 body.phone .ttc{border:2px solid var(--red)}
 body.phone .ttc .num{font-size:64px;line-height:1}
 body.phone .ttc .lab{font-size:16px;font-weight:600;color:var(--ink)}

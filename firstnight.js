@@ -133,7 +133,7 @@ function verdict(d){const h=D.enh[d.id]||[],ok=h.filter(x=>x.ok);if(!h.length)re
  const a=ok[0].value,b=ok.at(-1).value;
  if(ok.some(x=>x.value<-40||x.value>350))return `answered, but ${a} to ${b} °F is not a believable temperature`;
  if(ok.length<3)return `${b} °F, only ${ok.length} reading${ok.length>1?'s':''}. Unconfirmed`;
- return b-a>=5?`climbed from ${a} to ${b} °F over ${ok.length} readings. Promising, still to be checked`:`${a} to ${b} °F, did not climb. Unconfirmed`}
+ return b-a>=5?`climbed from ${a} to ${b} °F over ${ok.length} readings. Promising, still to be checked`:`${a} to ${b} °F over ${ok.length} readings. It can dip when the truck pulls away and cooler fluid circulates`}
 
 // ---------------- extra ids found on this truck ----------------
 async function peek(hdr,req){return solid(async()=>{await to(hdr);const b=O.isoTpBytes(await S.elm.send(req,3000));
