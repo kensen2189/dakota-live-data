@@ -187,14 +187,20 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){gone=Date.
 // ---------- guided comparisons: read all 101 unknown items in each position and list exactly what changed ----------
 // key: items read five more times in each position, with RPM, speed, coolant and voltage beside them. lab: the name of each change in the result.
 const idling=()=>fresh('rpm')>400?'':'Start the engine first and let it idle.',ids=s=>s.split(' ').map(x=>'21'+x);
+const engOff=()=>{const r=fresh('rpm');return r==null?'No engine reading yet. Key ON, then try again in a few seconds.':r>100?'The engine must be OFF for this one. Turn it off, then the key back to ON without starting.':''};
 const GUIDES={
+ // Factory manual (2010 Dakota): the computer reads the shift lever through five switches whenever the key is on, so Park should show with the engine off.
+ // They could be in any item, so every item is read, once per position. Lever positions 2 and 1 are left out to keep the key-on time under 3 minutes.
+ lever:{name:'Shift lever test',box:'lever',key:[],off:1,ready:engOff,
+  intro:'Key ON, engine OFF the whole time. Level ground, nobody in front or behind. Parking brake ON and your foot firmly on the brake the whole time.',
+  steps:[['P','Leave it in PARK.'],['R','Move the shifter to REVERSE.'],['N','Move the shifter to NEUTRAL.'],['D','Move the shifter to DRIVE.'],['P2','Move the shifter back to PARK.']]},
  shift:{name:'Shift test',box:'shift',key:KEY,ready:idling,
   intro:'Engine idling, level ground, nobody in front or behind. Parking brake ON and your foot firmly on the brake the whole time.',
   steps:[['P','Leave it in PARK.'],['R','Move the shifter to REVERSE.'],['N','Move the shifter to NEUTRAL.'],['D','Move the shifter to DRIVE.'],['N2','Move the shifter back to NEUTRAL.'],['P2','Move the shifter back to PARK.']]},
  what:{name:'One change at a time',box:'what',key:ids('10 11 17 45 46 4C'),ready:idling,
   intro:'Engine idling and warm, in PARK, parking brake on.',
   steps:[['base','A/C, blower and lights OFF. Feet off the pedals, hands off the wheel.'],['ac','Turn the A/C ON.'],['acoff','Turn the A/C OFF again.'],['lights','Turn the headlights ON and the blower on high.'],['steer','Headlights and blower OFF. Turn the wheel most of the way to one side and hold it, not hard against the stop.'],['base2','Wheel straight. Hands off, everything off.']],lab:{ac:'A/C on',lights:'headlights and blower',steer:'steering'}},
- btns:{name:'Buttons and pedals',box:'btns',key:ids('43 2C 0F 5A 59'),ready:()=>{const r=fresh('rpm');return r==null?'No engine reading yet. Key ON, then try again in a few seconds.':r>100?'The engine must be OFF for this one. Turn it off, then the key back to ON without starting.':''},
+ btns:{name:'Buttons and pedals',box:'btns',key:ids('43 2C 0F 5A 59'),off:1,ready:engOff,
   intro:'Key ON, engine OFF the whole time, in PARK. Do not start the engine during this test. If your truck has no such button, leave everything alone and tap Done.',
   steps:[['base','Feet off the pedals, hands off the buttons.'],['brake','Press the BRAKE pedal and hold it.'],['cruise','Foot off the brake. Turn CRUISE control on.'],['od','Cruise off. Press the overdrive-off or TOW/HAUL button on the shifter.'],['half','Press that button again to turn it off. Then press the GAS about halfway and hold it.'],['full','Press the GAS all the way down and hold it.'],['base2','Feet off, everything off.']],lab:{brake:'brake pedal',cruise:'cruise switch',od:'overdrive or tow/haul button',half:'gas halfway',full:'gas to the floor'}},
  rpm:{name:'Steady engine speeds',box:'rpm',key:ids('10 45 46 47 48 53'),ready:idling,
@@ -208,17 +214,20 @@ async function guide(k){
  const rec=st.rec,ctx={e:st.elm,rec},out={kind:k,at:Date.now(),steps:[]};G={k,cancel:false};btn.textContent='Stop';box.classList.add('busy');box.scrollIntoView({block:'start'});let err=null;
  try{for(let i=0;i<g.steps.length;i++){const [id,say]=g.steps[i];
    await new Promise((ok,bad)=>{G.next=ok;G.stop=()=>bad(new Error('stopped'));txt.innerHTML=`<div class="gd"><span class="sub">${esc(g.intro)}</span><b>Step ${i+1} of ${g.steps.length}: ${esc(say)}</b><button class="pri" data-gn>Done, read it</button></div>`});G.next=null;
-   if(k==='btns'&&fresh('rpm')>100)throw new Error('the engine is running, and this test is only for engine off');
+   if(g.off&&fresh('rpm')>100)throw new Error('the engine is running, and this test is only for engine off');
    const s={id,t:Date.now()-rec.start,rpm:null,raw:{}};mark(`${g.name}: ${id}`);
    for(let j=0;j<FOUND.length;j+=6){if(G.cancel)throw new Error('stopped');txt.innerHTML=`<div class="gd"><b>Hold it there. Reading ${j} of ${FOUND.length}…</b></div>`;
     await job(async()=>{for(const req of FOUND.slice(j,j+6)){try{const b=await peek(req);if(b)s.raw[req]=hexs(b)}catch(x){if(st.elm!==ctx.e||st.elm.down)throw x}}},g.name,'7E0');
-    if(k==='btns'&&fresh('rpm')>100)throw new Error('the engine is running, and this test is only for engine off');await breathe(ctx,window.__autoScale?50:150)}
-   s.key=[];s.cols='ms since start, request, raw reply, rpm, mph, coolant F, volts';for(let j=0;j<5;j++){txt.innerHTML=`<div class="gd"><b>Keep holding. Almost done…</b></div>`;await job(async()=>{for(const req of g.key){const b=await peek(req);if(b)s.key.push([Date.now()-rec.start,req,hexs(b),fresh('rpm'),fresh('spd'),fresh('ect',60000),fresh('volt')])}},g.name,'7E0');await breathe(ctx,window.__autoScale?80:300)}
+    if(g.off&&fresh('rpm')>100)throw new Error('the engine is running, and this test is only for engine off');await breathe(ctx,window.__autoScale?50:150)}
+   s.key=[];s.cols='ms since start, request, raw reply, rpm, mph, coolant F, volts';for(let j=0;j<5&&g.key.length;j++){txt.innerHTML=`<div class="gd"><b>Keep holding. Almost done…</b></div>`;await job(async()=>{for(const req of g.key){const b=await peek(req);if(b)s.key.push([Date.now()-rec.start,req,hexs(b),fresh('rpm'),fresh('spd'),fresh('ect',60000),fresh('volt')])}},g.name,'7E0');await breathe(ctx,window.__autoScale?80:300)}
    s.rpm=fresh('rpm');if(!Object.keys(s.raw).length)throw new Error('nothing answered');out.steps.push(s);navigator.vibrate&&navigator.vibrate(200)}}
  catch(e){err=e instanceof Later?({moving:'the truck moved',connection:'the connection dropped'})[e.message]||e.message:e.message}
  G=null;btn.textContent='Start';box.classList.remove('busy');out.err=err;(rec.trip.guides=rec.trip.guides||[]).push(out);
  let t;if(err)t=`Not finished: ${err}. ${out.steps.length} of ${g.steps.length} positions are saved in the recording.`;
- else if(k==='shift'){const tb=turbine(out.steps),c=parkBytes(out.steps);out.turbine=tb;ls.set('dakPark',tb.ok||c.length?{at:Date.now(),turb:tb.ok,c}:null);
+ else if(k==='lever'){const c=parkBytes(out.steps);ls.set('dakLever',c.map(x=>({req:x.req,i:x.i})));
+  t=c.length?`Found ${c.length} value${c.length>1?'s':''} that ${c.length>1?'are':'is'} different only in Park. The best is ${where(c[0])}: P ${hx(c[0].P)}, R ${hx(c[0].R)}, N ${hx(c[0].N)}, D ${hx(c[0].D)}. Part B checks it with the engine running.`:'No value was different in Park only. Part B can still tell Park from a red light by turbine speed.'}
+ else if(k==='shift'){const L=ls.get('dakLever',[]),both=x=>L.some(l=>l.req===x.req&&l.i===x.i)?1:0,tb=turbine(out.steps),c=parkBytes(out.steps).sort((a,b)=>both(b)-both(a)); // a value part A also found comes first
+  out.turbine=tb;ls.set('dakPark',tb.ok||c.length?{at:Date.now(),turb:tb.ok,c}:null);
   t=tb.ok?`It works. Turbine speed by position: ${tb.text}. From now on the page can tell Park or Neutral from sitting in gear at a red light, so the post-drive tests start within seconds of shifting into Park and never at a light in Drive.`:c.length?`Turbine speed did not settle it (${tb.text}). `+`Found ${c.length} value${c.length>1?'s':''} that differ only in Park. The best is ${where(c[0])}: P ${hx(c[0].P)}, R ${hx(c[0].R)}, N ${hx(c[0].N)}, D ${hx(c[0].D)}. From now on the post-drive tests can start as soon as you shift into Park. It is checked against your speed while you drive and dropped if it turns out wrong.`:`Turbine speed did not settle it (${tb.text}) and no value was different in Park only. This truck may not report the gear here, so the post-drive tests keep waiting for 45 seconds at a stop.`}
  else{const d=changed(out.steps,g.lab);t=d.length?'Changed and came back: '+d.join('; ')+'. Send me the recording to work out what they are.':'Nothing changed with these switches and also came back afterwards.'}
  txt.textContent=t;tl(g.name+': '+t);ls.set('dakGuide_'+k,{at:Date.now(),text:t,ok:!err});if(st.rec===rec)window.APP.saveRec(rec)}

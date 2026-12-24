@@ -8,8 +8,8 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=39">
-<link rel="stylesheet" href="views.css?v=39">
+<link rel="stylesheet" href="style.css?v=40">
+<link rel="stylesheet" href="views.css?v=40">
 </head>
 <body>
 <header>
@@ -109,9 +109,17 @@
  <div class="card tnext" id="tnext"></div>
  <h3 class="tg">Solve the mystery readings</h3>
  <p class="sub tgs">The truck answers 103 extra requests that no standard list explains. Each test changes one thing, so whatever moves with it gets a name. Do them in this order, all in one recording if you can.</p>
+ <div class="card tcard" id="lever" data-need="elm">
+  <div class="th"><h4>1A. Shift lever, engine off</h4><span class="tst" data-st="lever"></span></div>
+  <p class="why">Finds the Park signal. The factory manual says the computer reads the shift lever whenever the key is on, so the engine can stay off.</p>
+  <div class="chips"><span>Key ON, engine OFF</span><span>Under 3 minutes</span><span>Black scanner</span></div>
+  <ol><li>Pick level ground with nobody in front or behind. Set the parking brake.</li><li>Turn the key to ON but don't start it. Press the brake pedal firmly and <b>keep your foot on it the whole time.</b></li><li>Tap Start. It asks for Park, Reverse, Neutral, Drive, then Park.</li><li>Shift, tap Done, and stay there for about 20 seconds until it asks for the next one.</li><li>Go right on to part B, or turn the key off. The battery is weak.</li></ol>
+  <div class="sub res1" id="leverTxt"></div>
+  <button id="leverBtn">Start</button>
+ </div>
  <div class="card tcard" id="shift" data-need="elm">
-  <div class="th"><h4>1. Shift test: Park, Reverse, Neutral, Drive</h4><span class="tst" data-st="shift"></span></div>
-  <p class="why">Finds the gear reading, and checks whether turbine speed tells Park from a red light. If it passes, the post-drive tests start the moment you shift into Park.</p>
+  <div class="th"><h4>1B. Shift test, engine running</h4><span class="tst" data-st="shift"></span></div>
+  <p class="why">Checks whether turbine speed tells Park from a red light. If it passes, the post-drive tests start the moment you shift into Park.</p>
   <div class="chips"><span>Engine idling, warm</span><span>About 4 minutes</span><span>Black scanner</span></div>
   <ol><li>Pick level ground outdoors with nobody in front or behind.</li><li>Set the parking brake and press the brake pedal firmly. <b>Keep your foot on it the whole time.</b></li><li>Tap Start. It asks for Park, Reverse, Neutral, Drive, Neutral, Park.</li><li>Shift, tap Done, and stay there for about 30 seconds while it reads.</li></ol>
   <div class="sub res1" id="shiftTxt"></div>
@@ -287,9 +295,9 @@
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <dialog id="sdlg" aria-labelledby="sdT"><h2 id="sdT"></h2><div id="sdB"></div><div class="row"><button class="pri" id="sdX">Close</button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=39"></script>
-<script src="app.js?v=39"></script>
-<script src="health.js?v=39"></script>
-<script src="auto.js?v=39"></script>
-<script src="views.js?v=39"></script>
+<script src="obd.js?v=40"></script>
+<script src="app.js?v=40"></script>
+<script src="health.js?v=40"></script>
+<script src="auto.js?v=40"></script>
+<script src="views.js?v=40"></script>
 </body></html>

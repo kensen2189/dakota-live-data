@@ -91,11 +91,11 @@ const day=t=>new Date(t).toLocaleDateString([],{month:'short',day:'numeric'});
 const G=k=>{const r=ls.get('dakGuide_'+k,null);return r&&{at:r.at,ok:r.ok!==undefined?r.ok:!/^Not finished/.test(r.text)}};
 const last=(k,f)=>{const a=ls.get(k,null),r=Array.isArray(a)?a[a.length-1]:a;return r&&r.at?{at:r.at,ok:f?f(r):true}:null};
 const DRIVE=10; // miles that count as the drive test
-const ST={shift:()=>G('shift'),what:()=>G('what'),btns:()=>G('btns'),rpm:()=>G('rpm'),
+const ST={lever:()=>G('lever'),shift:()=>G('shift'),what:()=>G('what'),btns:()=>G('btns'),rpm:()=>G('rpm'),
  drv:()=>{const r=ls.get('dakDrive',null);return r&&{at:r.at,ok:r.miles>=DRIVE&&!!r.post,part:r.miles<DRIVE?`${r.miles.toFixed(0)} of ${DRIVE} miles`:'Still needs the readings after you park'}},
  cold:()=>{const r=ls.get('dakSnap',{}).cold;return r&&{at:r.on||r.off,ok:!!(r.off&&r.on>r.off&&r.on-r.off<30*60000),part:'Half done'}},
  batt:()=>last('dakBatt'),m06:()=>last('dakM06',r=>!!r.answered),alt:()=>last('dakAlt'),idle:()=>last('dakIdle'),sweep:()=>last('dakSweep'),qual:()=>last('dakQual'),svc:()=>last('dakSvc'),tt:()=>last('dakTT')};
-const MYS=[['shift','Shift test'],['what','One change at a time'],['btns','Buttons and pedals'],['rpm','Steady engine speeds'],['drv','Before and after a drive'],['cold','Cold start']];
+const MYS=[['lever','Shift lever, engine off'],['shift','Shift test, engine running'],['what','One change at a time'],['btns','Buttons and pedals'],['rpm','Steady engine speeds'],['drv','Before and after a drive'],['cold','Cold start']];
 function tests(){
  const T=st.rec&&st.rec.trip;if(T&&T.elm&&!st.demo&&T.miles>=1){const o=ls.get('dakDrive',null),id=st.rec.id,post=(T.tests.findsP||{}).state==='ok';
   // Keep the best drive: a finished one is not replaced by a shorter or unfinished one.
@@ -111,7 +111,7 @@ $('knownB').innerHTML=`<table><thead><tr><th>Reading</th><th>How sure</th><th>Wh
  ['Transmission temperature','Confirmed','A fully hot reading on the drive'],['Engine RPM, coolant, intake air, time since start (second copies)','Confirmed','Nothing left'],
  ['Catalyst temperature (second copy)','Confirmed','Nothing left'],['Transmission input (turbine) speed','Strong','Shift test'],['Transmission temp sensor voltage','Strong','The drive'],['System voltage','Lead','One change at a time'],['Distance counter','Lead','The drive'],['Transmission pressure and requested pressure','Strong','The drive'],['Pressure solenoid duty','Strong','The drive'],
  ['Lifetime counts by transmission temperature','Strong','Temperature ranges still unknown'],['Transmission output speed','Lead','The drive'],['Clutch wear numbers','Strong','A published source for the order'],
- ['Gear or Park','Not found yet','Shift test'],['Converter lockup','Not found yet','The drive']].map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>
+ ['Gear or Park','Not found yet','Shift lever test, part 1A'],['Converter lockup','Not found yet','The drive']].map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>
  <p class="sub">Of the 103 extra requests, 14 always read zero, 40 never changed and 49 changed. All of that was in Park. Two hold private numbers (part of the VIN and a serial number), so the page no longer asks for them.</p>`;
 setInterval(tests,700);addEventListener('hashchange',()=>setTimeout(tests,0));tests();
 window.VIEWS={draw};draw();
