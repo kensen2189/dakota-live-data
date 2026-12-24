@@ -44,6 +44,7 @@ const main=async()=>{const p=await open({});
  ok(d.found&&d.found.length===4&&d.found.filter(x=>new Set(x.reads.map(r=>r.raw)).size>1).map(x=>x.req).join()==='2118,2130','search: 4 found, the two that moved are the transmission ones; '+JSON.stringify((d.found||[]).map(x=>x.req+'x'+x.reads.length)));
  const ts=d.samples.filter(s=>s[1]==='rpm').map(s=>s[0]).filter(t=>t>d.startAt);const gap=Math.max(...ts.slice(1).map((t,i)=>t-ts[i]));ok(gap<4000,'longest RPM gap after the start '+gap+' ms');
  ok(await now(p)==='c_drive','offers the drive');await shot(p,'5');await go(p,3);await p.evaluate(()=>{__T.spd=70});await p.waitForFunction(()=>window.__fn.D.longDrive,null,{timeout:60000}).catch(()=>{});
+ await p.evaluate(()=>{window.__late=2700});await p.waitForTimeout(6000);{const a=await p.evaluate(()=>[window.__fn.S.running,window.__fn.D.samples.length,window.__fn.D.marks.filter(m=>/missed/.test(m[1])).length]);await p.waitForTimeout(700);ok(a[0]==='drive'&&a[2]===1&&await p.evaluate(()=>window.__fn.D.samples.length)>a[1],'one late reply: the drive keeps recording ('+a+')')}
  d=await D(p);ok(d.longDrive&&!d.mode06[1]&&d.codes.length===2&&!d.raw.some(r=>r[0]>d.marks.find(m=>m[1]==='start: Drive (optional)')[0]&&r[2]==='2101'),'long enough drive noticed; no code or Mode 06 reads while driving');
  await p.evaluate(()=>{__T.spd=0});await p.click('[data-fin="3"]');ok(await done(p,'drive'),'drive ends on Finish');ok(await now(p)==='c_cool','offers the cool down');
  await go(p,4);ok(await done(p,'cool'),'cool down finishes');await shot(p,'6');
@@ -59,5 +60,9 @@ const poor=async()=>{const p=await open({clone:1});await go(p,0);await done(p,'c
  await load(p,{clone:1});await p.waitForFunction(()=>window.__fn.D.step===2,null,{timeout:5000}).catch(()=>{});ok(await now(p)==='c_connect','after a reload: Connect lights up, session kept');
  await p.evaluate(()=>{__T.key=1;__T.run=1});await go(p,0);await p.waitForFunction(()=>!window.__fn.S.running&&document.querySelector('.step.now').id==='c_s2',null,{timeout:20000}).catch(()=>{});ok(await now(p)==='c_s2','then carries on at Step 2');
  await go(p,2);await p.waitForTimeout(3000);await p.click('[data-fin="2"]');ok(await done(p,'s2',20000),'Finish ends Step 2 early');ok((await D(p)).samples.length>30,'sensors recorded');ok(!p.errs.length,'no page errors '+p.errs.join(' | '))};
-await Promise.all([main(),weak(),poor()].map(x=>x.catch(e=>ok(false,'crashed: '+e.message.slice(0,300)))));
+const jump=async()=>{const p=await open({});await go(p,0);await done(p,'connect');await p.click('[data-jump="1"]');ok(await now(p)==='c_drive','Skip to the drive: Drive lights up right after Connect');await shot(p,'7');
+ await p.evaluate(()=>{__T.key=1;__T.run=1;__T.spd=60});await p.click('[data-go="3"]');await p.waitForTimeout(2500);ok(await p.evaluate(()=>window.__fn.S.running==='drive'&&window.__fn.D.samples.length>50),'drive records without Step 1 or 2');
+ await p.waitForTimeout(500);const n=await p.evaluate(async()=>{window.__fn.S.finish=true;return window.__fn.D.samples.length});ok(await done(p,'drive'),'drive finishes');
+ await load(p,{});await p.waitForFunction(()=>window.__fn.D.step===4,null,{timeout:5000}).catch(()=>{});ok((await D(p)).samples.length>=n,'saved drive survives a reload');ok(!p.errs.length,'no page errors '+p.errs.join(' | '))};
+await Promise.all([main(),weak(),poor(),jump()].map(x=>x.catch(e=>ok(false,'crashed: '+e.message.slice(0,300)))));
 console.log(fails?'FAILED '+fails:'ALL PASSED');await b.close();srv.close()})();
