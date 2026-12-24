@@ -7,7 +7,7 @@ await p.route('**/fonts.g*/**',r=>r.abort());
 await p.goto('http://localhost:8770/');await p.click('#vP');
 await p.addScriptTag({content:fs.readFileSync(require('path').join(__dirname,'fake_inn.js'),'utf8')});await p.evaluate(()=>window.__fake());
 await p.evaluate(()=>location.hash='setup');await p.click('#bleBtn');await p.waitForTimeout(3000);
-await p.evaluate(()=>location.hash='tests');await p.waitForTimeout(300);
+await p.evaluate(()=>{location.hash='tests';document.querySelectorAll('#tests details').forEach(d=>d.open=true)});await p.waitForTimeout(300);
 await p.click('#svcBtn');await p.waitForTimeout(8000);
 await p.click('#altBtn');await p.waitForTimeout(11000);await p.evaluate(()=>window.__rpmv=2050);await p.waitForTimeout(16500);await p.evaluate(()=>{window.__rpmv=800;window.__crank=Date.now()-20000});await p.waitForTimeout(11500);
 await p.evaluate(()=>{window.__idleSecs=8;window.__rpmv=850});await p.click('#idleBtn');await p.waitForTimeout(3000);await p.evaluate(()=>window.__rpmv=640);await p.waitForTimeout(700);await p.evaluate(()=>window.__rpmv=850);await p.waitForTimeout(7000);console.log('IDLE',await p.textContent('#idleTxt'));await p.click('#oemBtn');await p.waitForTimeout(1500);console.log('OEM',await p.textContent('#oemTxt'));await p.click('#m06Btn');await p.waitForTimeout(6000);await p.click('#ttBtn');await p.waitForTimeout(3000);console.log('TT',await p.textContent('#ttTxt'));await p.click('#traceBtn');console.log('TRACE',(await p.textContent('#trace')).split('\n').slice(-3).join(' | '),await p.textContent('#traceStats'));console.log('M06',await p.textContent('#m06Txt'));await p.click('#sweepBtn');await p.waitForTimeout(40000);console.log('SWEEP',await p.textContent('#sweepTxt'));

@@ -7,10 +7,10 @@ const fail=[];const ok=(c,m)=>{if(!c)fail.push(m);console.log((c?'PASS ':'FAIL '
 const p=await b.newPage({viewport:{width:390,height:844}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
 await p.route('**/fonts.g*/**',r=>r.abort());await p.goto('http://localhost:8771/');await p.click('#vP');
 const bar=()=>p.evaluate(()=>{const b=document.getElementById('tsBar');return b.hidden?'(hidden)':b.className+' | '+b.textContent});
-await p.evaluate(()=>location.hash='tests');await p.waitForTimeout(300);
+await p.evaluate(()=>{location.hash='tests';document.querySelectorAll('#tests details').forEach(d=>d.open=true)});await p.waitForTimeout(300);
 await p.click('#oemBtn');await p.waitForTimeout(300);let t=await bar();ok(/bad/.test(t)&&/Not run: OEM items · not connected/.test(t),'not connected: '+t);
 await p.addScriptTag({content:fs.readFileSync(path.join(__dirname,'fake_inn.js'),'utf8')});await p.evaluate(()=>window.__fake());
-await p.evaluate(()=>location.hash='setup');await p.click('#bleBtn');await p.waitForTimeout(3500);await p.evaluate(()=>location.hash='tests');await p.waitForTimeout(300);
+await p.evaluate(()=>location.hash='setup');await p.click('#bleBtn');await p.waitForTimeout(3500);await p.evaluate(()=>{location.hash='tests';document.querySelectorAll('#tests details').forEach(d=>d.open=true)});await p.waitForTimeout(300);
 await p.evaluate(()=>{window.__fk={late05:3000}});await p.click('#m06Btn');await p.waitForTimeout(150);t=await bar();ok(/run/.test(t)&&/Testing: Mode 06/.test(t),'running shown at once: '+t);
 await p.click('#svcBtn');await p.waitForTimeout(150);t=await bar();ok(/waiting: Service checks/.test(t),'second test shows as waiting: '+t);
 await p.screenshot({path:'/tmp/ts_run.png'});

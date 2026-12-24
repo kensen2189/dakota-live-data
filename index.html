@@ -8,7 +8,8 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=38">
+<link rel="stylesheet" href="style.css?v=39">
+<link rel="stylesheet" href="views.css?v=39">
 </head>
 <body>
 <header>
@@ -16,6 +17,7 @@
   <h1>Dakota <span>live data</span></h1>
   <div class="conn"><i class="dot off" id="dot"></i><span id="connTxt">Not connected</span></div>
   <div class="views" role="group" aria-label="Layout"><button id="vG" aria-pressed="true">Garage</button><button id="vP" aria-pressed="false">Phone</button></div>
+  <button id="wideBtn" class="p-only" type="button">Turn sideways</button>
  </div>
 </header>
 <div class="wrap">
@@ -45,10 +47,9 @@
   <div class="ttctl"><label class="sub"><input type="checkbox" id="ttAuto"><span id="ttLiveTxt" hidden>Live temp and pressure</span><span id="ttEveryBox">Read every <select id="ttEvery"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></span></label><button id="ttNow">Read now</button>
   <div class="sub" id="ttMsg">°F = raw/64 (provisional).</div></div>
  </div>
- <div class="p-only">
-  <div class="ess" id="ess"></div>
-  <p class="sub" style="margin-top:10px">Just the main gauges here. Recording still saves every sensor. Switch to Garage to see all of them, plus the truck health checks.</p>
- </div>
+ <div class="p-only" id="heroBox"><button class="hero" id="hero" type="button" data-sk="rpm"></button></div>
+ <div class="p-only" id="essBox"><div class="ess" id="ess"></div></div>
+ <div class="p-only" id="allBox"><div class="row allh"><h2>Every sensor</h2></div><p class="sub">Tap any reading to see what it means. Blank means there is no current reading.</p><div id="allS"></div></div>
  <div class="g-only">
   <div class="top2">
    <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Trends</h2><span class="sub">Last 2 minutes · each lane has its own scale</span></div><div class="mult" id="mult"></div></div>
@@ -104,34 +105,149 @@
 <div id="tsBar" class="tsbar" hidden role="status" aria-live="polite"><span></span></div>
 <section id="tests">
  <h2>Tests</h2>
- <p class="note">Every test here only <b>reads</b>. Nothing is written to the truck, nothing is switched on or off, and nothing is cleared. Park with the parking brake on.</p>
- <p class="card" style="margin:0 0 12px">Maddox research lab (separate page, experimental read-only tests): <a href="experiments.html">open Maddox experiments</a>, or the one-button <a href="tt.html">trans temp lab</a>. Disconnect here first.</p>
- <details class="card guide"><summary><b>Next diagnostic session: what to do</b> <span class="sub">Tap to open</span></summary>
-  <ol>
-   <li><b>Connect</b> with the new scanner. Recording and the pre-drive tests start by themselves. Leave the page on screen.</li>
-   <li><b>Drive 20 to 30 minutes.</b> This shows where the transmission temperature levels off, which is what it takes to call it confirmed.</li>
-   <li><b>Park and leave it running.</b> The post-drive tests start by themselves: codes, misfire counts, idle, and all the unknown readings while hot.</li>
-   <li>Still running, in Park: do <b>One change at a time</b> below.</li>
-   <li>Still idling, parking brake on, foot on the brake: do the <b>Shift test</b> below.</li>
-   <li>Tap <b>Stop recording</b>, then <b>Download everything</b>. <b>Don't clear codes</b> before you export.</li>
-  </ol></details>
- <div class="card batt" id="batt"><div><b>Battery check</b> <span class="sub" id="battTxt">Measures the battery at rest, the voltage dip while cranking, and charging. Do it before you start the engine.</span></div><button id="battBtn">Start battery check</button></div>
- <div class="card batt" id="alt"><div><b>Alternator test</b> <span class="sub" id="altTxt">Engine running, in Park. Checks charging at idle, at 2,000 RPM, and at idle with the headlights and blower on, like RS2's alternator test.</span></div><button id="altBtn">Start alternator test</button></div>
- <div class="card batt" id="svc"><div><b>Service checks (RS2's)</b> <span class="sub" id="svcTxt">Asks the dongle the same questions RS2's Service Checks screen does: brake life, oil life, oil level, battery, transmission temp, tire pressure. RS2 got N/A for most on this truck.</span></div><button id="svcBtn">Run service checks</button></div>
- <div class="card batt" id="sweep"><div><b>Sensor sweep</b> <span class="sub" id="sweepTxt">Asks the engine computer for its own list of sensors (the standard way), then reads every one of them. Takes about a minute. Every answer and every failure goes in the test log.</span></div><button id="sweepBtn">Start sweep</button></div>
- <div class="card batt" id="idle"><div><b>Idle profile (stutter hunt)</b> <span class="sub" id="idleTxt">Engine warm, in Park, foot off the gas. Reads RPM straight from the dongle about 10 times a second for 3 minutes, plus battery voltage, to catch short dips the gauges miss.</span></div><button id="idleBtn">Start idle profile</button></div>
- <div class="card batt" id="qual"><div><b>Check a generic ELM327 adapter</b> <span class="sub" id="qualTxt">For the black "ELM327 v1.5" clones. Connect with the Generic ELM327 button, key ON. Takes about 30 seconds. It checks what the adapter really does: voltage, headers, asking one module, raw CAN frames, multi-frame replies, several sensors at once, and speed. Read-only: nothing is written to the adapter or the truck.</span><div class="sub" id="qualList"></div></div><button id="qualBtn">Check adapter</button></div>
- <div class="card batt" id="m06"><div><b>Misfire counts and monitor tests (Mode 06)</b> <span class="sub" id="m06Txt">The engine computer's own test results, including misfire counts per cylinder. Uses the same request the Innova app uses (found in its code). Read-only. Engine running or after a drive; can take up to 2 minutes. The Maddox refused this on Dec 13 (firmware 01.05.22), so use an ELM327 adapter for it.</span></div><button id="m06Btn">Read Mode 06</button></div>
- <div class="card batt" id="shift"><div><b>Shift test: find the Park signal</b> <span class="sub" id="shiftTxt">New scanner only. Engine idling, level ground, parking brake on, foot firmly on the brake. It walks you through P, R, N, D and back to P, and reads the unknown items in each (about 20 seconds each). It checks whether turbine speed tells Park from a red light, so the post-drive tests can start the moment you shift into Park.</span></div><button id="shiftBtn">Start</button></div>
- <div class="card batt" id="what"><div><b>One change at a time: A/C, lights, 2,000 RPM</b> <span class="sub" id="whatTxt">New scanner only. Engine warm, in Park. Changes one thing per step and lists which unknown items react, to work out what they are. About 3 minutes.</span></div><button id="whatBtn">Start</button></div>
- <div class="card batt" id="tt"><div><b>Experimental: transmission temp (Chrysler requests)</b> <span class="sub" id="ttTxt">Read-only. With a generic ELM327 adapter it asks four documented Chrysler ways and shows each answer. On Dec 23 only 7E0 21 18 answered; the dashboard card uses that one. With the Maddox it will probably be refused; use the trans temp card on the dashboard instead. Engine running.</span></div><button id="ttBtn">Try trans temp</button></div>
- <div class="card batt" id="oem"><div><b>Experimental: list every OEM item (tire pressures, oil life, trans temp…)</b> <span class="sub" id="oemTxt">One read-only request from the Innova app's own code that asks the dongle which extra items it supports, then reads them. The Innova app never uses it on this dongle, so expect a refusal. Harmless.</span></div><button id="oemBtn">Ask for OEM items</button></div>
- <h3 style="margin-top:18px">Test log</h3>
+ <p class="note">Every test here only <b>reads</b>. Nothing is written to the truck, switched on or off, or cleared. Run them parked on level ground with the parking brake on, except the drive.</p>
+ <div class="card tnext" id="tnext"></div>
+ <h3 class="tg">Solve the mystery readings</h3>
+ <p class="sub tgs">The truck answers 103 extra requests that no standard list explains. Each test changes one thing, so whatever moves with it gets a name. Do them in this order, all in one recording if you can.</p>
+ <div class="card tcard" id="shift" data-need="elm">
+  <div class="th"><h4>1. Shift test: Park, Reverse, Neutral, Drive</h4><span class="tst" data-st="shift"></span></div>
+  <p class="why">Finds the gear reading, and checks whether turbine speed tells Park from a red light. If it passes, the post-drive tests start the moment you shift into Park.</p>
+  <div class="chips"><span>Engine idling, warm</span><span>About 4 minutes</span><span>Black scanner</span></div>
+  <ol><li>Pick level ground outdoors with nobody in front or behind.</li><li>Set the parking brake and press the brake pedal firmly. <b>Keep your foot on it the whole time.</b></li><li>Tap Start. It asks for Park, Reverse, Neutral, Drive, Neutral, Park.</li><li>Shift, tap Done, and stay there for about 30 seconds while it reads.</li></ol>
+  <div class="sub res1" id="shiftTxt"></div>
+  <button id="shiftBtn">Start</button>
+ </div>
+ <div class="card tcard" id="what" data-need="elm">
+  <div class="th"><h4>2. One change at a time</h4><span class="tst" data-st="what"></span></div>
+  <p class="why">Finds the A/C, electrical load and power steering readings.</p>
+  <div class="chips"><span>Engine idling, warm</span><span>About 4 minutes</span><span>Black scanner</span></div>
+  <ol><li>Stay in Park with the parking brake on. Turn the A/C, blower and lights off.</li><li>Tap Start and change only the one thing it asks for: A/C, headlights and blower, then steering.</li><li>Tap Done and hold it there until it asks for the next one.</li></ol>
+  <div class="sub res1" id="whatTxt"></div>
+  <button id="whatBtn">Start</button>
+ </div>
+ <div class="card tcard" id="btns" data-need="elm">
+  <div class="th"><h4>3. Buttons and pedals</h4><span class="tst" data-st="btns"></span></div>
+  <p class="why">Finds the brake, cruise, overdrive-off and gas pedal readings without the engine running.</p>
+  <div class="chips"><span>Key ON, engine OFF</span><span>About 4 minutes</span><span>Black scanner</span></div>
+  <ol><li>Stay in Park. Turn the key to ON but don't start it.</li><li>Tap Start and press only the one thing it asks for.</li><li>Turn the key off or start the truck when it ends. The battery is weak, so don't leave the key on.</li></ol>
+  <div class="sub res1" id="btnsTxt"></div>
+  <button id="btnsBtn">Start</button>
+ </div>
+ <div class="card tcard" id="rpm" data-need="elm">
+  <div class="th"><h4>4. Steady engine speeds</h4><span class="tst" data-st="rpm"></span></div>
+  <p class="why">Separates readings that follow engine speed from readings that follow temperature.</p>
+  <div class="chips"><span>Engine fully warm, in Park</span><span>About 3 minutes</span><span>Black scanner</span></div>
+  <ol><li>Stay in Park with the parking brake on, outdoors, A/C and lights off.</li><li>Tap Start. Hold 1,500, 2,000, then 2,500 RPM when it asks.</li><li>Tap Done once the RPM is steady, and hold it there for about 30 seconds.</li></ol>
+  <div class="sub res1" id="rpmTxt"></div>
+  <button id="rpmBtn">Start</button>
+ </div>
+ <div class="card tcard" id="drv" data-need="elm">
+  <div class="th"><h4>5. Before and after a drive</h4><span class="tst" data-st="drv"></span></div>
+  <p class="why">Finds output speed, gear ratio, converter lockup and pressure under load, and shows where the transmission temperature levels off.</p>
+  <div class="chips"><span>20 to 30 minutes</span><span>Black scanner</span></div>
+  <ol><li>In Park with the engine running, tap Read everything once. It takes about 30 seconds.</li><li>Put the phone in a mount with the page on screen, and don't touch it while driving.</li><li>Drive 20 to 30 minutes. Include some city stops and a stretch at a steady highway speed.</li><li>Shift into Park and leave the engine running. The page reads everything again by itself.</li></ol>
+  <div class="sub res1" id="drvTxt"></div>
+  <button id="drvBtn">Read everything once</button>
+ </div>
+ <div class="card tcard" id="cold" data-need="elm">
+  <div class="th"><h4>6. Cold start</h4><span class="tst" data-st="cold"></span></div>
+  <p class="why">Shows which readings are live and which are only stored.</p>
+  <div class="chips"><span>First start of the day</span><span>About 2 minutes</span><span>Black scanner</span></div>
+  <ol><li>Before the first start, turn the key to ON and tap Read everything once.</li><li>Start the engine. If the scanner drops out, wait for it to reconnect.</li><li>Tap Read everything once again.</li></ol>
+  <div class="sub res1" id="coldTxt"></div>
+  <button id="coldBtn">Read everything once</button>
+ </div>
+ <details class="card tmore"><summary><b>Two more for later</b> <span class="sub">Nothing to do yet</span></summary>
+  <p><b>Three new questions.</b> <span class="sub">The self-test counters, the computer's identification and freeze frame. They only read, but we have never asked this truck for them.</span></p>
+  <p><b>Listen to the Maddox.</b> <span class="sub">Would find the addresses for the ABS, airbag, cluster and tire computers. It needs an OBD Y-splitter so the black scanner can listen while RepairSolutions2 scans.</span></p>
+ </details>
+ <details class="card" id="known"><summary><b>What we know so far</b> <span class="sub">Tap to open</span></summary><div id="knownB"></div></details>
+ <p class="card tdone"><b>When you finish:</b> tap Stop recording, then Download everything, and send me the file. Don't clear codes first.</p>
+ <h3 class="tg">Check the truck</h3>
+ <div class="card tcard" id="batt">
+  <div class="th"><h4>Battery check</h4><span class="tst" data-st="batt"></span></div>
+  <p class="why">Shows whether the battery drained while parked, how far it dips when cranking, and whether it charges.</p>
+  <div class="chips"><span>Before the first start</span><span>About 2 minutes</span><span>Either scanner</span></div>
+  <ol><li>Turn the key to ON and wait for the resting voltage.</li><li>Start the engine when it tells you to.</li><li>Let it idle until the result shows.</li></ol>
+  <div class="sub res1" id="battTxt"></div>
+  <button id="battBtn">Start battery check</button>
+ </div>
+ <div class="card tcard" id="m06" data-need="elm">
+  <div class="th"><h4>Misfire counts and self-tests</h4><span class="tst" data-st="m06"></span></div>
+  <p class="why">The engine computer's own results, including misfires for each cylinder.</p>
+  <div class="chips"><span>Best right after a drive</span><span>Up to 2 minutes</span><span>Black scanner</span></div>
+  <ol><li>Park and leave the engine running.</li><li>Tap Read. There is nothing to hold or press.</li></ol>
+  <div class="sub res1" id="m06Txt"></div>
+  <button id="m06Btn">Read Mode 06</button>
+ </div>
+ <div class="card tcard" id="alt" data-need="inn">
+  <div class="th"><h4>Alternator test</h4><span class="tst" data-st="alt"></span></div>
+  <p class="why">Checks charging at idle, at 2,000 RPM, and with the headlights and blower on.</p>
+  <div class="chips"><span>Engine running, in Park</span><span>About 1 minute</span><span>Maddox only</span></div>
+  <ol><li>Tap Start and let it idle.</li><li>Hold the gas at 2,000 RPM when it asks.</li><li>Let off, then turn on the headlights and blower.</li></ol>
+  <div class="sub res1" id="altTxt"></div>
+  <button id="altBtn">Start alternator test</button>
+ </div>
+ <div class="card tcard" id="idle" data-need="inn">
+  <div class="th"><h4>Idle profile (stutter hunt)</h4><span class="tst" data-st="idle"></span></div>
+  <p class="why">Reads RPM about 10 times a second to catch short dips the gauges miss.</p>
+  <div class="chips"><span>Engine warm, in Park</span><span>3 minutes</span><span>Maddox only</span></div>
+  <ol><li>Turn the A/C off and keep your foot off the gas.</li><li>Tap Start and leave it alone for 3 minutes.</li></ol>
+  <div class="sub res1" id="idleTxt"></div>
+  <button id="idleBtn">Start idle profile</button>
+ </div>
+ <h3 class="tg">Scanner checks and experiments</h3>
+ <details class="card tmore"><summary><b>Show them</b> <span class="sub">Only needed when I ask for one</span></summary>
+ <div class="card tcard" id="sweep" data-need="inn">
+  <div class="th"><h4>Sensor sweep</h4><span class="tst" data-st="sweep"></span></div>
+  <p class="why">Asks the engine computer for its own list of standard sensors, then reads every one.</p>
+  <div class="chips"><span>About 1 minute</span><span>Maddox only</span></div>
+  <ol><li>Engine running or key ON. Tap Start.</li></ol>
+  <div class="sub res1" id="sweepTxt"></div>
+  <button id="sweepBtn">Start sweep</button>
+ </div>
+ <div class="card tcard" id="qual" data-need="elm">
+  <div class="th"><h4>Check the black scanner</h4><span class="tst" data-st="qual"></span></div>
+  <p class="why">Checks what the adapter really does: voltage, addressing one computer, long replies, several sensors at once, and speed.</p>
+  <div class="chips"><span>Key ON</span><span>About 30 seconds</span><span>Black scanner</span></div>
+  <ol><li>Connect with the Generic ELM327 button, then tap Check.</li></ol>
+  <div class="sub res1" id="qualTxt"></div><div class="sub" id="qualList"></div>
+  <button id="qualBtn">Check adapter</button>
+ </div>
+ <div class="card tcard" id="svc" data-need="inn">
+  <div class="th"><h4>Service checks (RS2's)</h4><span class="tst" data-st="svc"></span></div>
+  <p class="why">Asks the same questions as RS2's Service Checks screen. RS2 got N/A for most of them on this truck.</p>
+  <div class="chips"><span>Parked</span><span>Maddox only</span></div>
+  <ol><li>Tap Run.</li></ol>
+  <div class="sub res1" id="svcTxt"></div>
+  <button id="svcBtn">Run service checks</button>
+ </div>
+ <div class="card tcard" id="tt">
+  <div class="th"><h4>Transmission temp, four ways</h4><span class="tst" data-st="tt"></span></div>
+  <p class="why">Tries four Chrysler requests. Only one answered on Dec 23, and the gauges already use it.</p>
+  <div class="chips"><span>Engine running</span><span>Either scanner</span></div>
+  <ol><li>Tap Try.</li></ol>
+  <div class="sub res1" id="ttTxt"></div>
+  <button id="ttBtn">Try trans temp</button>
+ </div>
+ <div class="card tcard" id="oem" data-need="inn">
+  <div class="th"><h4>List every OEM item</h4><span class="tst" data-st="oem"></span></div>
+  <p class="why">One request the Innova app never uses on this dongle, so expect a refusal. Harmless.</p>
+  <div class="chips"><span>Maddox only</span></div>
+  <ol><li>Tap Ask.</li></ol>
+  <div class="sub res1" id="oemTxt"></div>
+  <button id="oemBtn">Ask for OEM items</button>
+ </div>
+ <p class="sub">Separate Maddox pages: <a href="experiments.html">Maddox experiments</a> and the <a href="tt.html">trans temp lab</a>. Disconnect here first.</p>
+ </details>
+ <details class="card tmore"><summary><b>Test log and raw frames</b></summary>
+ <h3 style="margin-top:14px">Test log</h3>
  <pre class="clog" id="tlog"></pre>
  <h3 style="margin-top:18px">Developer: raw frames</h3>
  <p class="sub">The last 400 frames sent to (→) and received from (←) the dongle, in hex. <span id="traceStats"></span></p>
  <div class="row"><button id="traceBtn">Refresh</button><button id="traceCopy">Copy</button></div>
  <pre class="clog" id="trace"></pre>
+ </details>
 </section>
 
 <section id="info">
@@ -169,9 +285,11 @@
 </div>
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
+<dialog id="sdlg" aria-labelledby="sdT"><h2 id="sdT"></h2><div id="sdB"></div><div class="row"><button class="pri" id="sdX">Close</button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=38"></script>
-<script src="app.js?v=38"></script>
-<script src="health.js?v=38"></script>
-<script src="auto.js?v=38"></script>
+<script src="obd.js?v=39"></script>
+<script src="app.js?v=39"></script>
+<script src="health.js?v=39"></script>
+<script src="auto.js?v=39"></script>
+<script src="views.js?v=39"></script>
 </body></html>
