@@ -1,0 +1,75 @@
+/* Phone view in portrait and landscape, sensor list, details sheet, and the Tests page (v39) */
+.pl{font-size:13px;font-weight:700;border-radius:6px;padding:1px 7px;white-space:nowrap}.pl:empty{display:none}
+.pl,[data-s=""] .pl{color:var(--dim);background:light-dark(#e6e9ee,#282d36)}
+[data-s=ok]>.pl,.pl[data-s=ok]{background:light-dark(#dcefe4,#17382a);color:var(--ok)}
+[data-s=warn]>.pl,.pl[data-s=warn]{background:light-dark(#fff1dc,#3a2a10);color:var(--warn)}
+[data-s=bad]>.pl,.pl[data-s=bad]{background:var(--red);color:#fff}
+.hero{position:relative;display:block;width:100%;padding:10px 12px 8px;border-radius:14px;text-align:center;overflow:hidden}
+.hero svg{display:block;width:100%;max-width:330px;margin:auto}
+.hero path{fill:none;stroke-width:13;stroke-linecap:butt}.hero .ht{stroke:var(--line)}.hero .hv{stroke:var(--red);transition:stroke-dashoffset .3s linear}
+.hero text{font:600 11px "Barlow Condensed",sans-serif;fill:var(--dim);text-anchor:middle}
+.hero .hn{position:absolute;left:0;right:0;bottom:34%}.hero .hn .num{font-size:clamp(40px,13vw,58px);line-height:.9;font-weight:700}
+.hero .hs{position:absolute;left:0;right:0;bottom:10px}.hero .hs .num{font-size:34px;line-height:1;font-weight:700}
+body.phone #dash .p-only{margin-bottom:14px}
+.ess .cell{position:relative;text-align:left;font-weight:400;display:block;min-height:0;color:var(--ink)}
+.ess .cell .vl{display:block;white-space:nowrap}.ess .cell .pl{width:max-content}.ess .cell .pl:empty{display:block;visibility:hidden}.ess .cell .pl:empty::before{content:'.'}
+.ess svg,#sdlg svg{display:block;width:100%}.ess polyline,#sdlg polyline{fill:none;stroke:var(--red);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.ess .cell[data-s=warn]{border-color:var(--warn)}.ess .cell[data-s=bad]{border-color:var(--red);border-width:2px}
+.ess .num{line-height:1.1}
+.allh{justify-content:space-between}.allh h2{margin:0}
+.sg{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;break-inside:avoid}
+.sg h3{font-size:20px;margin:0;padding:10px 14px 4px}.sg .sub{margin:0;padding:0 14px 6px}
+.sr{display:flex;align-items:center;gap:10px;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:6px 14px;min-height:48px;text-align:left;font-weight:500}
+.sr .lab{flex:1}.sr .vl{white-space:nowrap}.sr .num{font-size:26px;line-height:1.1}.sr.txt .num{font-size:19px}
+#sdlg{width:min(420px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto}#sdlg p{margin:8px 0}#sdlg svg{height:70px}.sdv .num{font-size:56px;line-height:1}
+body.phone #heroBox{order:2}body.phone #essBox{order:2}body.phone #autoCard{order:3}body.phone #dash .rec{order:4}body.phone #alert{order:5}
+body.phone #dash #heroBox{order:2}body.phone #dash #essBox{order:2}body.phone #dash #allBox{order:6}
+
+/* Phone held sideways. The first screen is the gauges with no scrolling: dial, trans temp and pressure, then four tiles. Everything else is below. */
+@media (orientation:landscape) and (max-height:560px){
+ body.phone{display:flex;flex-direction:column}
+ body.phone header{order:2;padding:8px 16px 8px 92px}body.phone h1{font-size:24px}
+ body.phone .wrap{order:1;max-width:none;width:100%;margin:0;padding:8px max(10px,env(safe-area-inset-right)) 12px calc(84px + env(safe-area-inset-left))}
+ body.phone nav{inset:0 auto 0 0;width:calc(74px + env(safe-area-inset-left));padding:4px 2px 4px env(safe-area-inset-left);flex-direction:column;justify-content:space-between}
+ body.phone nav a{width:100%;min-height:44px;flex:1}
+ body.phone nav a[aria-current]{box-shadow:inset 3px 0 0 var(--red)}
+ body.phone #dash.on{display:grid;grid-template-columns:minmax(0,.82fr) repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}
+ body.phone #dash>*{grid-column:1/-1;margin:0}
+ body.phone #liveBtn{min-height:44px;padding:4px 14px;border-radius:12px}body.phone #liveBtn span{flex-direction:row;align-items:baseline;gap:12px;flex-wrap:wrap}
+ body.phone #liveBtn b{font-size:20px}body.phone #liveBtn i{width:14px;height:14px;box-shadow:0 0 0 3px #fff4}
+ body.phone #dash #heroBox{grid-column:1;grid-row:2/4;order:0;margin:0}body.phone .hero{height:100%;padding:8px;display:flex;flex-direction:column;justify-content:center}
+ body.phone .hero .hn{position:static;margin-top:-62px}body.phone .hero .hs{position:static;margin-top:8px}body.phone .hero .hn .num{font-size:46px}body.phone .hero .hs .num{font-size:42px}
+ body.phone #dash #ttCard{grid-column:2/4;grid-row:2;order:0;padding:8px 14px;grid-template-columns:1fr auto;align-items:center}
+ body.phone #dash #ttCard.haslp{grid-template-columns:1fr 1fr}
+ body.phone #ttSpark,body.phone #ttCard.haslp .ttctl{display:none}
+ body.phone #dash #ttCard .num{font-size:60px;line-height:1}
+ body.phone #dash #essBox{grid-column:2/4;grid-row:3;order:0;margin:0}
+ body.phone #dash #ttCard[hidden]~#essBox{grid-row:2/4}
+ body.phone .ess{gap:8px;height:100%}body.phone .ess .cell{padding:4px 12px;border-radius:12px}body.phone .ess .num{font-size:36px}body.phone .ess svg{display:none}body.phone .ess .cell .pl{position:absolute;right:10px;bottom:8px}
+ body.phone #liveBtn{grid-row:1}
+ body.phone #allS{columns:2;column-gap:10px}body.phone #allS .sg{margin:0 0 10px}
+ body.phone #toast{bottom:16px}
+}
+/* A smaller phone, or one with the browser bar still showing. */
+@media (orientation:landscape) and (max-height:380px){
+ body.phone .wrap{padding-top:6px}body.phone nav a{min-height:36px}
+ body.phone #dash.on{gap:6px}body.phone #liveBtn{min-height:36px;padding:2px 12px}
+ body.phone #dash #ttCard{padding:4px 12px}body.phone #dash #ttCard .num{font-size:46px}body.phone #dash #ttCard .lab{line-height:1.2}
+ body.phone .hero svg{max-width:210px}body.phone .hero .hn{margin-top:-48px}body.phone .hero .hn .num{font-size:38px}body.phone .hero .hs .num{font-size:36px}
+ body.phone .ess{gap:6px}body.phone .ess .cell{padding:2px 10px}body.phone .ess .num{font-size:30px;line-height:1}
+}
+.views+#wideBtn{margin-left:0}#wideBtn{min-height:40px;background:#22262d;border-color:#3a404a;color:#eef1f5;font-size:15px;padding:0 12px}
+@media(max-width:600px){.conn{flex:1 1 100%;order:3}}
+/* Tests page */
+.tg{font-size:24px;margin:26px 0 4px}.tgs{margin:0 0 12px}
+.tcard{margin-bottom:12px;scroll-margin-top:60px}.tcard.on,.tcard.busy{border-left:4px solid var(--red)}
+.tcard h4{font:700 21px/1.15 "Barlow Condensed",sans-serif;margin:0}.th{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.tst{flex:none;font-size:13px;font-weight:700;white-space:nowrap;border-radius:6px;padding:2px 8px;color:var(--dim);background:light-dark(#e6e9ee,#282d36)}.tst:empty{display:none}
+.tst[data-s=ok]{background:light-dark(#dcefe4,#17382a);color:var(--ok)}.tst[data-s=warn]{background:light-dark(#fff1dc,#3a2a10);color:var(--warn)}
+.tcard .why{margin:6px 0 8px}.chips{display:flex;gap:6px;flex-wrap:wrap}.chips span{font-size:13px;font-weight:600;border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+.tcard ol{margin:10px 0;padding-left:22px}.tcard li{margin:4px 0}.res1:empty{display:none}.res1{margin:8px 0;font-size:15px;color:var(--ink)}
+.res1 .res{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}.res1 .res b{font-size:20px}
+.tcard.busy ol,.tcard.busy .why,.tcard.busy .chips{display:none}.tcard.busy .gd b{font-size:24px;line-height:1.25}.tcard.busy .gd button{min-height:64px;width:100%;font-size:20px;margin-bottom:8px}
+.tcard.na{opacity:.6}
+.tnext{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-left:4px solid var(--red)}
+.tdone{margin:12px 0}.tmore{margin-bottom:12px}.tmore summary,#known summary{min-height:32px;cursor:pointer}.tmore .tcard{margin-top:12px;border-width:1px 0 0;border-radius:0;padding:14px 0}

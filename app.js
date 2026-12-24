@@ -1,5 +1,5 @@
 {
-const VER=38;
+const VER=39;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -111,7 +111,8 @@ async function disconnect(){st.polling=false;st.relinking=null;st.waitKey=null;s
 function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on);if(typeof drawLive==='function')drawLive()}
 
 // ---------- live polling ----------
-function shownKeys(){return st.phone?E.filter(k=>K(k)&&(!st.sup||st.sup.has(K(k).pid))):active()}
+// In Phone view the main gauges get priority on the Maddox, until the full sensor list is scrolled into view.
+function shownKeys(){return st.phone&&st.allSeen?recAll():st.phone?E.filter(k=>K(k)&&(!st.sup||st.sup.has(K(k).pid))):active()}
 async function pollInn(){
  const e=st.elm;let n=0,t0=performance.now(),lastRec=0;
  const cb=(pid,b)=>{const p=O.BY_PID[pid];if(!p||b.length<p.bytes)return;const v=p.dec(...b);if(v===null||v===undefined)return;if(pid==='0E'&&!(st.vals.rpm>300))return;st.vals[p.key]=v;st.ts[p.key]=Date.now();if(st.rec&&st.rec.samples&&st.rec.samples.length<500000)st.rec.samples.push([st.ts[p.key]-st.rec.start,p.key,v]);
@@ -170,7 +171,7 @@ async function pollElm(){
  while(st.polling&&st.elm===e){
   if(st.pause){await st.pause;base=Date.now();continue} // a long test is not a silent truck
   if(e.down){await O.sleep(300);base=Date.now();continue}
-  const prof=st.rec&&st.rec.prof&&st.rec.prof!=='all',keys=prof?st.rec.keys:st.rec?[...new Set([...active(),...st.rec.keys])]:active();
+  const prof=st.rec&&st.rec.prof&&st.rec.prof!=='all',keys=prof?st.rec.keys:st.rec?[...new Set([...active(),...st.rec.keys])]:st.phone?recAll():active();
   // Speed, RPM and voltage are always read: the automatic trip works out from them what the truck is doing.
   const all=[...new Set([...(st.demo?[]:['0C','0D','42'].filter(x=>!st.sup||st.sup.has(x))),...keys.map(k=>K(k).pid)])];
   if(!all.length){await O.sleep(400);continue}
@@ -592,6 +593,7 @@ const PROFILES={
  elec:{name:'Electrical',keys:['volt','rpm','load','ect']},
  hwy:{name:'Highway economy',keys:['spd','rpm','load','map','iat','tps','stft1','ltft1']}
 };
+const recAll=()=>O.PIDS.filter(p=>st.sup?st.sup.has(p.pid):st.on.has(p.key)).map(p=>p.key);
 function recKeys(){const pr=PROFILES[$('prof')?$('prof').value:'all']||PROFILES.all;const ok=p=>!st.sup||st.sup.has(p.pid);
  return pr.keys?pr.keys.filter(k=>O.BY_KEY[k]&&ok(O.BY_KEY[k])):O.PIDS.filter(ok).map(p=>p.key)}
 function showSaved(r){const s=$('saved');s.hidden=false;
@@ -648,7 +650,7 @@ function groups(){
  const keys=active();const g=[...new Set(O.PIDS.map(p=>p.group))];
  $('groups').innerHTML=keys.length?g.map(c=>{const l=O.PIDS.filter(p=>p.group===c&&keys.includes(p.key));return l.length?`<div class="grp"><h3>${c}</h3><div class="dense">${l.map(p=>`<div class="cell"><span class="lab">${p.label} <span class="kind k-${p.kind}" title="${esc(p.src)}">${p.kind}</span></span>${st.vals[p.key]==null&&st.elm?`<span class="num wait">waiting…</span><div class="mm">read in turn, every few seconds</div></div>`:`<span class="num">${fmt(p.key,st.vals[p.key])}</span><span class="u">${p.unit}</span><div class="mm">${mm(p.key)}${age(p.key)}</div></div>`}`).join('')}</div></div>`:''}).join(''):'<p class="empty">No sensors picked. Choose some under Sensors.</p>';
 }
-function ess(){$('ess').innerHTML=E.map(k=>{const p=K(k),h=st.hist[k]||[],on=!st.sup||st.sup.has(p.pid);return `<div class="cell${on?'':' off'}"><span class="lab">${p.label}</span><span class="num">${on&&Date.now()-(st.ts[k]||0)<20000?fmt(k,st.vals[k]):'–'}</span><span class="u">${p.unit}</span>${on?`<svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h),Math.max(...h))}"/></svg>`:'<div class="mm">Truck does not report this</div>'}</div>`}).join('')}
+function ess(){window.VIEWS&&VIEWS.draw()} // phone gauges are in views.js
 function mult(){const box=$('mult');const w=Math.max(200,(box.clientWidth||600)-140);const C=['var(--red)','var(--ink)'];
  box.innerHTML=LANES.map(([n,ks])=>{const use=ks.filter(isOn);const all=use.flatMap(k=>st.hist[k]||[]);const mn=Math.min(...all),mx=Math.max(...all);
   return `<div class="lane"><div class="k">${n}<b>${use.length?use.map(k=>fmt(k,st.vals[k])).join(' / '):'–'}</b></div>${use.length?`<svg viewBox="0 0 ${w} 56" preserveAspectRatio="none">${use.map((k,i)=>`<polyline fill="none" stroke="${C[i]}" stroke-width="2" points="${pts(st.hist[k]||[],w,56,mn,mx)}"/>`).join('')}</svg>`:'<span class="sub">Not picked or not offered by the truck</span>'}</div>`}).join('')}
@@ -944,7 +946,7 @@ function route(){
  liveDraw();
 }
 addEventListener('hashchange',route);
-{const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px)').matches)}
+{const v=ls.get('dakView',null);setView(v?v==='phone':matchMedia('(max-width:700px),(max-height:500px)').matches)}
 if(!location.hash)location.hash='setup';
 log('Version '+VER+'. Ready. Pick Bluetooth to connect, or Demo truck to try it out.');
 // Screen off or app switched while recording: note it in the log, and take the wake lock back when the page returns.
@@ -961,5 +963,5 @@ document.addEventListener('visibilitychange',async()=>{
 function drawTrace(){const e=st.elm;$('trace').textContent=e&&e.trace?(e.trace.length?e.trace.join('\n'):'Nothing sent yet.'):'Connect in Innova mode to see raw frames. (With an ELM327 adapter, turn on raw logging under Connect.)';const s=linkStats();$('traceStats').textContent=s?`${s.replies} replies · average ${s.avg_ms} ms · slowest ${s.max_ms} ms · ${s.timeouts} timeouts · ${s.checksum_errors} bad frames`:''}
 $('traceBtn').addEventListener('click',drawTrace);
 $('traceCopy').addEventListener('click',async()=>{drawTrace();try{await navigator.clipboard.writeText($('trace').textContent);toast('Raw frames copied')}catch(e){toast('Copy not allowed here')}});
-window.APP={st,ls,loc,esc,job,log,toast,tl,tracked,reqLog,recStart,recStop,saveRec,readCodes,readCodesInn,readStatusPids:()=>window.readStatusPids&&readStatusPids(),engineRunning,TT,ttRead,route,alertDone,K};
+window.APP={st,ls,loc,esc,job,log,toast,tl,tracked,reqLog,recStart,recStop,saveRec,readCodes,readCodesInn,readStatusPids:()=>window.readStatusPids&&readStatusPids(),engineRunning,TT,ttRead,route,alertDone,K,E,fmt,pts,recAll};
 }

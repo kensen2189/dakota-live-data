@@ -11,7 +11,7 @@ const run=async(ek,btn)=>{const p=await b.newPage({viewport:{width:420,height:90
  await p.evaluate(()=>location.hash='setup');await p.waitForTimeout(200);await p.click(btn);
  await p.waitForFunction(()=>/Connected ·|not answering/.test(document.getElementById('connTxt').textContent),null,{timeout:60000}).catch(()=>{});await p.waitForTimeout(1500);
  return {p,errs}};
-const qual=async p=>{await p.evaluate(()=>location.hash='tests');await p.waitForTimeout(300);await p.click('#qualBtn');
+const qual=async p=>{await p.evaluate(()=>{location.hash='tests';document.querySelectorAll('#tests details').forEach(d=>d.open=true)});await p.waitForTimeout(300);await p.click('#qualBtn');
  await p.waitForFunction(()=>!document.getElementById('qualBtn').disabled&&!/Checking/.test(document.getElementById('qualTxt').textContent),null,{timeout:120000});
  return p.evaluate(()=>JSON.parse(localStorage.getItem('dakQual')))};
 // 1. good adapter, Generic ELM327 button (no Innova hello sent)
