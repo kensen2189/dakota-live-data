@@ -163,15 +163,35 @@ function demoReply(c){
 class ELM{
  constructor(t,log){this.t=t;this.log=log;this.buf='';this.q=Promise.resolve();this.can=true;this.eol='\r';this.raw=true;this.got=0;
   t.onData=(s,b)=>{this.got+=s.length;if(this.raw)log('  ← '+show(s)+(b?'   hex: '+hexs(b):''));this.buf+=s;const i=this.buf.indexOf('>');if(i<0)return;const r=this.buf.slice(0,i);this.buf=this.buf.slice(i+1);if(this.res)this.res(r)}}
- send(cmd,ms=3000){
-  const p=this.q.then(()=>new Promise((ok,bad)=>{
-   const to=setTimeout(()=>{this.res=null;if(this.buf)this.log('  Got this but no ">" prompt after it: '+show(this.buf));this.buf='';bad(new Error('No answer to '+cmd))},ms);
+ // One request, straight to the adapter. Everything else goes through send(), which queues.
+ _send(cmd,ms=3000){return new Promise((ok,bad)=>{
+   const end=()=>{clearTimeout(to);this.res=null;this.fail=null};
+   const to=setTimeout(()=>{end();if(this.buf&&!this.live)this.log('  Got this but no ">" prompt after it: '+show(this.buf));this.buf='';bad(new Error('No answer to '+cmd))},ms);
    if(this.raw)this.log('  → '+show(cmd+this.eol));
-   this.res=r=>{clearTimeout(to);this.res=null;ok(r.replace(/\0/g,'').split(/[\r\n]+/).map(l=>l.trim()).filter(l=>l&&l!==cmd&&!/^SEARCHING/i.test(l)))};
+   this.res=r=>{end();ok(r.replace(/\0/g,'').split(/[\r\n]+/).map(l=>l.trim()).filter(l=>l&&l!==cmd&&!/^SEARCHING/i.test(l)))};
+   this.fail=e=>{end();bad(e)};
    (async()=>{if(this.relink&&this.t.reconnect)await this.t.reconnect();if(this.gap)await sleep(this.gap);if(this.rearm&&this.t.rearm)await this.t.rearm();return this.t.write(cmd+this.eol)})().catch(e=>{this.log('  Write failed: '+e.message)});
-  }));
+  })}
+ send(cmd,ms=3000){
+  const p=this.q.then(async()=>{
+   if(this.live){if(this.down)throw new Error('The scanner is disconnected');if(this.dirty)await this.resync()}
+   let r;try{r=await this._send(cmd,ms)}catch(e){if(this.live)this.dirty=true;throw e}
+   const c=cmd.replace(/\s/g,'').toUpperCase(),h=c.match(/^ATSH([0-9A-F]+)$/);
+   if(h){if(r.some(l=>/^OK$/i.test(l)))this.hdr=h[1]}else if(c==='ATD'||c==='ATZ'||c==='ATWS')this.hdr='7DF';
+   // A voltage dip while cranking can restart the adapter without dropping Bluetooth. Its settings are gone, so set it up again.
+   if(this.live&&!/^(AT(I|Z|WS|@1|D)|STI)$/.test(c)&&r.some(l=>/ELM327|LV RESET/i.test(l))){this.log('The adapter restarted. Setting it up again.');await this.setup();throw new Error('The adapter restarted')}
+   return r});
   this.q=p.catch(()=>{});return p;
  }
+ // live is set once the page is connected. From then on a missed reply must not shift every later answer by one: a late answer would be
+ // taken for the reply to the next request. So wait for quiet, then ask for the adapter's name until the name itself comes back.
+ async resync(){for(let k=0;k<4;k++){await sleep(700);if(this.down)break;this.buf='';
+   try{const r=(await this._send('ATI',1500)).join(' ');if(r===this.name||/ELM327/i.test(r)){this.dirty=false;return}}catch(e){}}
+  if(!this.down&&this.onDead)this.onDead();throw new Error('The scanner stopped answering')}
+ // Settings the page relies on. Goes around the queue, so only for resets and reconnects. All of them last until the adapter loses power.
+ async setup(){for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP'+(this.proto||'0'),'ATSH7DF']){const r=await this._send(c,3000);if(c==='ATSH7DF'&&r.some(l=>/^OK$/i.test(l)))this.hdr='7DF'}}
+ drop(){this.down=true;this.fail&&this.fail(new Error('The scanner is disconnected'))}
+ async to(h){if(this.hdr===h)return;const r=await this.send('ATSH'+h,2500);if(!r.some(l=>/^OK$/i.test(l)))throw new Error('The adapter refused to address '+h)}
  apply(s){const t=this.t;if(s.mode==='alt'){t.flip=t.mode==='fast'?'fast':'resp'}t.mode=s.mode;t.chunk=s.chunk;this.gap=s.gap;this.rearm=s.rearm;this.relink=s.relink}
  async brute(){
   const L=this.log,t=this.t;if(!t.modes)throw new Error('Brute force needs the Bluetooth button, not Classic or Demo.');
@@ -282,16 +302,19 @@ class ELM{
    if(r===null){misses++;L(c+': still no answer');if(misses>=2&&c==='ATL0'){L('The adapter went quiet after the reset. Reconnect the Bluetooth link and skip the reset next time.');throw new Error('Adapter stopped answering after reset. Tap Disconnect, unplug the dongle for 10 seconds, plug it back in, and connect again.')}}
    else L(c+' → '+r.join(' '));
   }
-  try{info.adapter=(await this.send('ATI')).join(' ');L('Adapter says: '+info.adapter)}catch(e){}
+  try{info.adapter=this.name=(await this.send('ATI')).join(' ');L('Adapter says: '+info.adapter)}catch(e){}
   try{const d=(await this.send('AT@1',2000)).join(' ');if(d&&d!=='?'){info.adapter_desc=d;L('Adapter description (AT@1): '+d)}else L('AT@1 not supported (common on clones)')}catch(e){L('AT@1: no answer')}
   // OBDLink adapters use an STN chip; STI names it (read-only). Others just answer "?".
   try{const s=(await this.send('STI',2000)).join(' ');if(/STN/i.test(s)){this.stn=s;info.adapter+=' · '+s;L('STN chip: '+s)}}catch(e){}
   try{info.battery=(await this.send('ATRV')).join(' ');L('Battery at the plug: '+info.battery)}catch(e){}
   return info;
  }
- async init(){
-  const L=this.log,info=await this.hello();
+ async init(){const info=await this.hello();return this.truck(info)}
+ // truck(): find the truck and ask which sensors it has. quick = only try protocol 6 (what the Dakota uses), for asking again and again while the key is off.
+ async truck(info={},quick=false){
+  const L=this.log;
   const tryc=async(c,ms=2500)=>{try{return await this.send(c,ms)}catch(e){return null}};
+  if(quick){await tryc('ATSP6');const a=await tryc('0100',3000);if(!a||!a.some(l=>l.replace(/\s/g,'').startsWith('4100')))throw new Error('The truck did not answer')}
   L('Talking to the truck (first time can take 10 seconds)…');
   const sup=new Set();
   let first=[];try{first=await this.send('0100',15000)}catch(e){first=[e.message]}L('0100 → '+first.join(' '));
@@ -306,7 +329,7 @@ class ELM{
    for(const l of ls){const bits=parseInt(l.slice(4,12),16);for(let i=0;i<32;i++)if(bits&(1<<(31-i)))sup.add(hex(base+1+i,1))}
    if(!sup.has(hex(base+0x20,1)))break;
   }
-  try{const d=(await this.send('ATDPN')).join('').replace(/^A/,'');info.protocol=PROTOCOLS[d]||d;this.can=/^[6-9A-C]$/.test(d);L('Protocol: '+info.protocol)}catch(e){}
+  try{const d=(await this.send('ATDPN')).join('').replace(/^A/,'');if(/^[1-9A-C]$/.test(d))this.proto=d;info.protocol=PROTOCOLS[d]||d;this.can=/^[6-9A-C]$/.test(d);L('Protocol: '+info.protocol)}catch(e){}
   L('The truck offers '+[...sup].filter(p=>BY_PID[p]).length+' of the sensors this page knows');
   return {sup,info};
  }

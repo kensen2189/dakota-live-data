@@ -1,5 +1,5 @@
 {
-const VER=36;
+const VER=37;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -44,15 +44,17 @@ async function connect(T,opt={}){
  primeAlerts();st.busy=true;try{st.wl=await navigator.wakeLock.request('screen')}catch(e){}const tr=new T();let linked=null;setConn('Connecting…',false);
  try{
   await tr.open(log,(($('uuid').value||'').trim()?[$('uuid').value.trim().toLowerCase()]:[]));
-  tr.onClose=()=>{if(st.rec)(st.rec.marks=st.rec.marks||[]).push({t:Date.now(),note:'Bluetooth disconnected',gap:1});if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
+  tr.onClose=()=>{if(st.tr===tr&&linked&&linked.elm.live&&tr.reconnect){relink(tr,linked.elm);return}if(st.rec&&st.tr===tr)(st.rec.marks=st.rec.marks||[]).push({t:Date.now(),note:'Bluetooth disconnected',gap:1});if(st.tr===tr){st.elm=null;st.tr=null;setConn('Not connected',false);log('Disconnected')}};
   let elm=null;
+  // ELM327 clones give themselves away by name (Ken's is OBDBLE), so they skip the Maddox hello.
+  if(T===O.BLE&&!opt.elm&&/^(OBD(BLE|II|2)|ELM|V-?LINK|IOS-?VLINK|VGATE|VEEPEAK)/i.test(tr.dev&&tr.dev.name||'')){opt={...opt,elm:!opt.brute};log('This looks like an ELM327 adapter.')}
   if(T===O.BLE&&!opt.brute&&!opt.elm){
    const inn=new O.INN(tr,log);inn.raw=$('rawChk').checked;
    try{const r=await inn.init();elm=inn;linked={tr,elm};st.cur_elm=elm;
     st.tr=tr;st.elm=inn;st.sup=r.sup;st.connAt=Date.now();TT.fails=0;TT.msg='';st.demo=false;Object.assign(st.info,r.info);
     setConn('Connected · Innova mode',true);ls.set('dakInfo',st.info);
     alertDone(true,'Connected in Innova mode. Live data is running.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
-    st.busy=false;route();
+    st.busy=false;route();if(window.AUTO)AUTO.connected();
     setTimeout(async()=>{if(st.elm!==inn)return;
      // Trans temp first, before the code scan: on Dec 15 every read after the module scan got C2 06.
      if(TT.on&&engineRunning()!==false)await ttRead(false);if(st.elm!==inn)return;await readMonitors();if(st.elm===inn&&window.readStatusPids)await readStatusPids();if(st.elm===inn)await readCodesInn(true,true)},8000);return;
@@ -61,21 +63,51 @@ async function connect(T,opt={}){
   elm=new O.ELM(tr,log);linked={tr,elm};st.cur_elm=elm;
   if(opt.brute){const w=await elm.brute();if(!w)throw new Error('No working way found');}
   else if(T===O.BLE){const saved=ls.get('dakStrat',null);if(saved){log('Using the method that worked before: write '+saved.mode+(saved.chunk==='byte'?', one byte at a time':'')+(saved.gap?', pause '+saved.gap+' ms':'')+(saved.rearm?', re-arm':'')+(saved.relink?', fresh link':''));elm.apply(saved)}}
-  const {sup,info}=await elm.init();elm.raw=$('rawChk').checked;
+  let sup,info;
+  if(T===O.BLE&&!opt.brute){info=await elm.hello();elm.raw=$('rawChk').checked;elm.live=true;elm.onDead=()=>relink(tr,elm);st.tr=tr;({sup,info}=await waitTruck(elm,tr,info))}
+  else{({sup,info}=await elm.init());elm.raw=$('rawChk').checked}
   st.tr=tr;st.elm=elm;st.sup=sup;st.demo=T===O.Demo;
   Object.assign(st.info,info);
   setConn((st.demo?'Demo truck':'Connected')+' · '+(info.protocol||'OBD2'),true);
+  st.connAt=Date.now();TT.fails=0;TT.msg='';
+  // Automatic trip: sensors first. Codes and the rest are read a little later, between sensor readings.
+  if(window.AUTO&&AUTO.want()){ls.set('dakInfo',st.info);toast('Connected');poll();if(st.cur==='setup')location.hash='dash';st.busy=false;route();AUTO.connected();return}
   await readMonitors();
   if(elm.kind==='innova'){st.info.vin=elm.vin}else try{const v=O.vin(await elm.send('0902',5000));if(v.length>=11){st.info.vin=v;log('VIN read')}}catch(e){log('VIN: '+e.message)}
   if(!st.demo)ls.set('dakInfo',st.info);
   await readCodes(true);
-  if(opt.brute)alertDone(true,'Connected! The Maddox is talking.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';
- }catch(e){log('Stopped: '+e.message);if(opt.brute)alertDone(false,'Brute force finished without a working method.');toast(e.name==='NotFoundError'?'No device picked':'Could not connect. See the log.');
+  if(opt.brute)alertDone(true,'Connected! The Maddox is talking.');toast('Connected');poll();if(st.cur==='setup')location.hash='dash';if(window.AUTO)AUTO.connected();
+ }catch(e){log('Stopped: '+e.message);st.waitKey=null;
+  if(e.cancelled){if(st.tr===tr){st.tr=null;try{await tr.close()}catch(x){}}setConn('Not connected',false);st.busy=false;if(!e.quiet)toast(e.message);route();return}
+  if(opt.brute)alertDone(false,'Brute force finished without a working method.');toast(e.name==='NotFoundError'?'No device picked':'Could not connect. See the log.');
   if(linked&&T!==O.Demo){st.tr=linked.tr;st.raw=linked.elm;setConn('Linked, but not answering',false);log('Still linked. You can try commands in the Test box below.')}
   else{setConn('Not connected',false);try{await tr.close()}catch(x){}}}
  st.busy=false;route();
 }
-async function disconnect(){st.polling=false;if(st.cur_elm)st.cur_elm.stopped=true;const t=st.tr;st.elm=null;st.tr=null;st.raw=null;if(t)await t.close();setConn('Not connected',false)}
+// Key off: stay linked and keep asking gently until the truck answers. The battery is measured at the plug meanwhile.
+async function waitTruck(elm,tr,info){
+ const t0=Date.now(),volts=[];const stop=(m,quiet)=>Object.assign(new Error(m),{cancelled:true,quiet});
+ for(let n=0;;n++){
+  if(st.tr!==tr)throw stop('Connecting was cancelled',true);
+  if(elm.down){await O.sleep(300);continue}
+  try{const r=await elm.truck(info,n%12!==1);st.waitKey=null;if(volts.length>=4)st.restPlug={v:volts.reduce((a,b)=>a+b,0)/volts.length,at:Date.now()};return r}
+  catch(e){if(st.tr!==tr)continue;log(e.message);
+   if(Date.now()-t0>15*60000)throw stop('No answer from the truck for 15 minutes, so I stopped. Unplug the scanner to save the battery.');
+   let v=null;try{v=parseFloat((await elm.send('ATRV',2500)).join('').replace(/[^0-9.]/g,''))}catch(x){}if(v>5&&v<18)volts.push(v);
+   st.waitKey={v:v>5&&v<18?v:null,since:t0};setConn('Waiting for the key',false);await O.sleep(700)}}}
+// The Bluetooth link dropped or the adapter went quiet (cranking can do both). Reconnect without a tap; the recording stays open and shows a gap.
+async function relink(tr,e){
+ if(st.relinking||st.tr!==tr)return;const R=st.relinking={since:Date.now(),tries:0};e.drop();log('The scanner dropped out. Reconnecting…');
+ const note=t=>{if(st.rec)(st.rec.marks=st.rec.marks||[]).push({t:Date.now(),note:t,gap:1})};note('Bluetooth disconnected');setConn('Reconnecting…',false);
+ while(st.relinking===R&&st.tr===tr){
+  R.tries++;
+  try{await Promise.race([tr.reconnect(),O.sleep(12000).then(()=>{throw new Error('took too long')})]);if(st.tr!==tr)break;
+   e.buf='';await e.setup();e.dirty=false;e.down=false;st.relinking=null;note(`reconnected after ${Math.round((Date.now()-R.since)/1000)} s`);log('Reconnected');
+   if(st.elm===e)setConn('Connected · '+(st.info.protocol||'OBD2'),true);return}
+  catch(x){e.down=true;log('  Reconnect try '+R.tries+': '+x.message)}
+  await O.sleep(1500)}
+ if(st.relinking===R)st.relinking=null}
+async function disconnect(){st.polling=false;st.relinking=null;st.waitKey=null;st.keyOff=false;if(st.cur_elm)st.cur_elm.stopped=true;const t=st.tr;st.elm=null;st.tr=null;st.raw=null;if(t)await t.close();setConn('Not connected',false)}
 function setConn(t,on){$('connTxt').textContent=t;$('dot').classList.toggle('off',!on);if(typeof drawLive==='function')drawLive()}
 
 // ---------- live polling ----------
@@ -115,37 +147,67 @@ async function pollInn(){
 async function poll(){
  if(st.polling)return;
  if(st.elm&&st.elm.kind==='innova'){st.polling=true;try{await pollInn()}finally{st.polling=false}return}
- st.polling=true;let n=0,t0=performance.now(),fails=0;
- while(st.polling&&st.elm){
-  const keys=st.rec?(st.rec.prof&&st.rec.prof!=='all'?st.rec.keys:[...new Set([...active(),...st.rec.keys])]):active();if(!keys.length){await O.sleep(400);continue}
-  for(const k of keys){
-   if(!st.polling||!st.elm)break;
-   if(st.pause){await st.pause}
-   try{const v=O.mode01(await st.elm.send('01'+K(k).pid,2500),K(k));fails=0;
-    if(v!==null){st.vals[k]=v;st.ts[k]=Date.now();if(st.rec&&st.rec.samples&&st.rec.samples.length<500000)st.rec.samples.push([st.ts[k]-st.rec.start,k,v]);if(typeof v==='number'){const h=st.hist[k]=st.hist[k]||[];h.push(v);if(h.length>160)h.shift()}n++}}
-   catch(e){log(e.message);if(++fails>=6){log('Too many missed answers, stopping live reads. Reconnect to try again.');st.polling=false;break}}
-   const now=performance.now();if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
-  }
-  if(st.rec)recRow();
+ st.polling=true;try{await pollElm()}finally{st.polling=false}
+}
+// ELM327 adapters. RPM, voltage, manifold pressure and throttle are in every request and the rest take turns, several sensors per request.
+// (Measured on Ken's clone Dec 23: about 150 ms per request, at most 27 bytes per answer.) A missed reply only costs that one reading.
+const FAST=['0C','42','0B','11'];
+async function pollElm(){
+ const e=st.elm;let n=0,t0=performance.now(),lastRec=0,rot=0,poor=0,multi=!st.demo&&e.can,heard=Date.now();st.keyOff=false;
+ const keep=(p,b)=>{const v=p.dec(...b);if(v===null||v===undefined||Number.isNaN(v)||(p.pid==='0E'&&!(st.vals.rpm>300)))return;
+  const k=p.key;st.vals[k]=v;st.ts[k]=heard=Date.now();if(st.rec&&st.rec.samples&&st.rec.samples.length<500000)st.rec.samples.push([st.ts[k]-st.rec.start,k,typeof v==='number'?+v.toFixed(3):v]);
+  if(typeof v==='number'){const h=st.hist[k]=st.hist[k]||[];h.push(v);if(h.length>160)h.shift()}n++};
+ const one=async x=>{const p=O.BY_PID[x],l=(await e.send('01'+x,2500)).map(l=>l.replace(/\s/g,'').toUpperCase().replace(/^\d:/,'')).find(l=>l.startsWith('41'+x)&&l.length>=4+2*p.bytes);
+  if(l)keep(p,l.slice(4).match(/../g).slice(0,p.bytes).map(h=>parseInt(h,16)));return !!l};
+ const read=async pids=>{
+  if(!multi||pids.length<2){for(const x of pids)await one(x);return}
+  if(e.hdr!=='7E0')try{await e.to('7E0')}catch(x){if(e.down||e.dirty)throw x;multi=false;await e.to('7DF');return}
+  const b=O.isoTpBytes(await e.send('01'+pids.join(''),2500)),left=new Set(pids);
+  if(b[0]===0x41)for(let i=1;i<b.length;){const p=O.BY_PID[hx2(b[i])];if(!p||!left.has(p.pid)||i+p.bytes>=b.length)break;keep(p,b.slice(i+1,i+1+p.bytes));left.delete(p.pid);i+=1+p.bytes}
+  if(!left.size){poor=0;return}
+  if(left.size===pids.length&&!await one(pids[0]))return; // the key is off; that says nothing about the adapter
+  if(++poor>=4){multi=false;log('This adapter drops part of grouped answers. Reading sensors one at a time instead.');await e.to('7DF')}};
+ while(st.polling&&st.elm===e){
+  if(st.pause){await st.pause;continue}
+  if(e.down){await O.sleep(300);continue}
+  const prof=st.rec&&st.rec.prof&&st.rec.prof!=='all',keys=prof?st.rec.keys:st.rec?[...new Set([...active(),...st.rec.keys])]:active();
+  // Speed, RPM and voltage are always read: the automatic trip works out from them what the truck is doing.
+  const all=[...new Set([...(st.demo?[]:['0C','0D','42'].filter(x=>!st.sup||st.sup.has(x))),...keys.map(k=>K(k).pid)])];
+  if(!all.length){await O.sleep(400);continue}
+  const fast=FAST.filter(x=>all.includes(x)),rest=all.filter(x=>!fast.includes(x));let g;
+  if(multi){g=[...fast];let size=1+g.reduce((a,x)=>a+1+O.BY_PID[x].bytes,0);for(let i=0;i<rest.length&&g.length<6;i++){const x=rest[rot%rest.length],w=1+O.BY_PID[x].bytes;if(size+w>26)break;g.push(x);size+=w;rot++}}
+  else{const x=all[rot%all.length];g=rot%5===4&&fast.includes('0C')&&x!=='0C'?[x,'0C']:[x];rot++}
+  const r=read(g);st.reading=r.catch(()=>{});
+  try{await r}catch(x){if(st.elm!==e)break;if(!e.down){log(x.message);await O.sleep(100)}}
+  const now=performance.now();if(now-t0>2000){st.rate=n*1000/(now-t0);n=0;t0=now}
+  if(st.rec&&now-lastRec>=1000&&Date.now()-heard<3000){recRow();lastRec=now}
+  st.keyOff=!e.down&&Date.now()-heard>8000;
+  if(st.keyOff){if(Date.now()-heard>15*60000){log('No answer from the truck for 15 minutes. Disconnecting to save the battery.');if(st.rec)await recStop();await disconnect();toast('Disconnected. Unplug the scanner to save the battery.');return}await O.sleep(1500)}
  }
- st.polling=false;
 }
 // Run a one-off job (codes, monitors) between live reads.
 // One-off jobs run one at a time, and live data pauses while each runs.
 let jobQ=Promise.resolve();
-function job(fn,label){const run=async()=>{let done;st.pause=new Promise(r=>done=r);const t0=Date.now(),rec=st.rec;try{if(st.elm&&st.elm.streamStop)await st.elm.streamStop();return await fn()}finally{st.pause=null;done();const sec=(Date.now()-t0)/1000;if(rec&&rec===st.rec&&sec>=3){(rec.marks=rec.marks||[]).push({t:t0,note:`no live data for ${Math.round(sec)} s (${label||'test'})`,gap:1})}}};const p=jobQ.then(run,run);jobQ=p.catch(()=>{});return p}
+// hdr: which computer an ELM327 adapter should address during the job (7DF = every one).
+function job(fn,label,hdr='7DF'){const run=async()=>{let done;st.pause=new Promise(r=>done=r);const t0=Date.now(),rec=st.rec;try{const e=st.elm;if(e&&e.streamStop)await e.streamStop();else if(e&&e.live){if(st.reading)await st.reading;await e.to(hdr)}return await fn()}finally{st.pause=null;done();const sec=(Date.now()-t0)/1000;if(rec&&rec===st.rec&&sec>=3){(rec.marks=rec.marks||[]).push({t:t0,note:`no live data for ${Math.round(sec)} s (${label||'test'})`,gap:1})}}};const p=jobQ.then(run,run);jobQ=p.catch(()=>{});return p}
 
 // ---------- trans temp (Maddox only) ----------
 // Proven Dec 15 2026 in the trans temp lab: a fresh short hello before each 61/62 read gives a value with the engine running.
 // Runs as a job, so live data pauses (~7 s) and resumes on its own. Only tries when the engine is running.
 const TT={f:null,at:0,raw:null,hist:[],fails:0,running:false,last:0,msg:'',on:ls.get('dakTTAuto',true),every:ls.get('dakTTEvery',60)};
-const ttOk=()=>st.elm&&st.elm.kind==='innova'&&st.elm.transTemp;
+const ttOk=()=>st.elm&&(st.elm.kind==='innova'?st.elm.transTemp:!!st.elm.live);
+// ELM327: 7E0 21 18, raw/64. The only trans temp request this truck answers (Dec 23 2026: 46 °F cold, 104 °F after a short drive, always
+// well below coolant). It still has to be seen levelling off on a longer drive, so it stays marked unconfirmed.
+const TT_ELM=O.ENH.find(d=>d.id==='tt_7e0_2118');
+const ttNote=()=>st.elm&&st.elm.kind!=='innova'?'New scanner: quick read, gauges barely pause. Unconfirmed until a longer drive.':'Each read pauses the other gauges for about 8 seconds. °F = raw/64 (provisional).';
+async function ttElm(e){const r=await e.enh(TT_ELM);return r.ok?{ok:true,f:r.value,raw:r.raw,ms:0,elm:true}:{ok:false,err:r.err,raw:r.raw,elm:true}}
 function engineRunning(){const t=st.ts.rpm||0;if(Date.now()-t<15000)return st.vals.rpm>300?true:false;return null}
 async function ttRead(manual){
- const e=st.elm;if(!ttOk()){if(manual)toast('Trans temp needs the Maddox (Innova mode)');return}
+ const e=st.elm;if(!ttOk()){if(manual)toast('Connect to the truck first');return}
  if(TT.running)return;TT.running=true;TT.last=Date.now();TT.msg='Reading trans temp…';ttDraw();
  let res;
  try{res=await job(async()=>{
+   if(e.kind!=='innova')return ttElm(e);
    let eng=engineRunning();
    if(eng===null){try{eng=(await e.dongleRpm())>300}catch(x){try{eng=(await e.battV())>=13.4}catch(y){eng=null}}}
    if(eng===false)return {ok:false,skip:true,err:'Engine is off. Trans temp only reads with the engine running.'};
@@ -158,9 +220,10 @@ async function ttRead(manual){
  finally{TT.running=false}
  if(st.elm!==e)return;
  const raws=(res.steps||[]).map(s=>s.label.split(' ')[0]+':'+(s.reply||'none')+' '+s.ms+'ms').join(' | ');
- if(!res.skip)reqLog({what:'Trans temp (Maddox OEM item 0x042B)',addr:'dongle',req:'E1, 47, 48, 40, 41, 61 2B 04, 62 [ref]'+(res.retried?' (then '+res.retried+')':''),ok:!!res.ok,value:res.ok?+res.f.toFixed(1)+' °F':null,raw:raws+(res.raw!=null?' | double '+res.raw:''),err:res.ok?null:res.err,formula:'8-byte double / 64 = °F (provisional)'});
- if(res.ok){TT.f=res.f;TT.raw=res.raw;TT.at=Date.now();TT.fails=0;TT.hist.push(res.f);if(TT.hist.length>120)TT.hist.shift();TT.msg='Read in '+(res.ms/1000).toFixed(1)+' s';
-  if(st.rec)(st.rec.tt=st.rec.tt||[]).push({t:TT.at,f:+res.f.toFixed(1),raw:res.raw});}
+ if(res.elm)reqLog({what:TT_ELM.name+' (unconfirmed)',addr:'7E0',req:'2118',ok:res.ok,value:res.ok?res.f.toFixed(1)+' °F':null,raw:res.raw||null,formula:TT_ELM.formula,err:res.ok?null:res.err});
+ else if(!res.skip)reqLog({what:'Trans temp (Maddox OEM item 0x042B)',addr:'dongle',req:'E1, 47, 48, 40, 41, 61 2B 04, 62 [ref]'+(res.retried?' (then '+res.retried+')':''),ok:!!res.ok,value:res.ok?+res.f.toFixed(1)+' °F':null,raw:raws+(res.raw!=null?' | double '+res.raw:''),err:res.ok?null:res.err,formula:'8-byte double / 64 = °F (provisional)'});
+ if(res.ok){TT.f=res.f;TT.raw=res.raw;TT.at=Date.now();TT.fails=0;TT.hist.push(res.f);if(TT.hist.length>120)TT.hist.shift();TT.msg=res.elm?ttNote():'Read in '+(res.ms/1000).toFixed(1)+' s';
+  if(st.rec)(st.rec.tt=st.rec.tt||[]).push({t:TT.at,f:+res.f.toFixed(1),raw:res.raw,src:res.elm?'7E0 21 18':'Maddox'});}
  else{if(!res.skip)TT.fails++;TT.msg=res.err+(TT.fails>=3?' · Auto-read paused after 3 misses in a row; tap Read now to try again':'');
   if(st.rec&&!res.skip)(st.rec.tt=st.rec.tt||[]).push({t:Date.now(),f:null,err:res.err});
   if(!res.skip)log('Trans temp: '+res.err)}
@@ -175,7 +238,7 @@ function ttDraw(){
  $('ttNum').classList.toggle('wait',a!=null&&a>TT.every*3);
  const h=TT.hist;$('ttSpark').innerHTML=h.length>1?`<polyline fill="none" stroke="var(--red)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts(h,100,24,Math.min(...h)-1,Math.max(...h)+1)}"/>`:'';
  const eng=engineRunning();
- $('ttMsg').textContent=TT.msg||(eng===false?'Waiting for the engine to run.':'Maddox only. Each read pauses the other gauges for about 8 seconds. °F = raw/64 (provisional).');
+ $('ttMsg').textContent=TT.msg||(eng===false?'Waiting for the engine to run.':ttNote());
  $('ttNow').disabled=TT.running||!ttOk();
 }
 $('ttAuto').checked=TT.on;$('ttEvery').value=String(TT.every);
@@ -185,8 +248,8 @@ $('ttNow').addEventListener('click',()=>{TT.fails=0;ttRead(true)});
 setInterval(()=>{
  ttDraw();
  if(!TT.on||!ttOk()||TT.running||st.pause||st.busy||st.scanning||!st.polling||TT.fails>=3)return;
- if(!st.connAt||Date.now()-st.connAt<20000)return; // let the startup code/monitor reads finish first
- if(Date.now()-TT.last<TT.every*1000)return;
+ if(st.keyOff||st.elm.down||!st.connAt||Date.now()-st.connAt<20000)return; // let the startup code/monitor reads finish first
+ if(Date.now()-TT.last<(st.elm.kind==='innova'?TT.every:Math.min(TT.every,30))*1000)return;
  if(engineRunning()===false)return;
  ttRead(false);
 },1000);
@@ -197,15 +260,16 @@ let wake=null;
 async function saveRec(r){try{await db.put(r);r.saveErr=null}catch(e){if(!r.saveErr){r.saveErr=e.message||String(e);log('Could not save the recording: '+r.saveErr);toast('Recording could not be saved to this browser: '+r.saveErr)}}}
 async function recStart(){
  if(!st.elm){toast('Connect first');location.hash='setup';return}
+ $('saved').hidden=true;
  const keys=recKeys();const prof=$('prof')?$('prof').value:'all';st.rec={id:Date.now(),start:Date.now(),keys,prof,rows:[],marks:[],samples:[],name:(prof==='all'?'':PROFILES[prof].name+' · ')+defaultName()};ls.set('dakProf',prof);$('saved').hidden=true;
  try{wake=await navigator.wakeLock.request('screen')}catch(e){}
  if(window.healthReset)healthReset('new recording');st.rec.ver=VER;st.rec.info={...st.info};saveRec(st.rec);
  st.saveT=setInterval(()=>st.rec&&saveRec(st.rec),15000);
  drawRec();
 }
-async function recStop(){
+async function recStop(quiet){
  const r=st.rec;st.rec=null;clearInterval(st.saveT);try{wake&&wake.release()}catch(e){}wake=null;
- if(r){r.end=Date.now();r.ver=VER;r.fw=st.elm&&st.elm.fw||null;r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.trace=st.elm&&st.elm.trace?st.elm.trace.slice(-200):null;r.tests=testsNow();r.health=window.healthLines?healthLines():null;r.codeHist=histLines(r.start-24*3600e3,r.end);r.reqs=ls.get('dakReqLog',[]).filter(x=>x.at>=r.start-24*3600e3&&x.at<=r.end);r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await saveRec(r);showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
+ if(r){r.end=Date.now();r.ver=VER;r.fw=st.elm&&st.elm.fw||null;r.codes=st.codes;r.mon=st.mon;r.clog=logLines.slice();r.trace=st.elm&&st.elm.trace?st.elm.trace.slice(-200):null;r.tests=testsNow();r.health=window.healthLines?healthLines():null;r.codeHist=histLines(r.start-24*3600e3,r.end);r.reqs=ls.get('dakReqLog',[]).filter(x=>x.at>=r.start-24*3600e3&&x.at<=r.end);r.demo=!!st.demo;r.info={...st.info};if(r.rows.length){await saveRec(r);if(quiet!==true)showSaved(r)}else{db.del(r.id).catch(()=>{});toast('Nothing recorded. Leave it running a few seconds.')}}
  drawRec();
 }
 // ---------- battery check ----------
@@ -494,33 +558,44 @@ function showSaved(r){const s=$('saved');s.hidden=false;
  const n=ls.get('dakRecCount',0)+1;ls.set('dakRecCount',n);const askOdo=n%3===1;
  s.innerHTML=`<h3>✓ Recording saved</h3><div class="sub">${esc(r.name)} · ${dur(r.end-r.start)} · ${r.keys.length} sensors · ${r.rows.length.toLocaleString()} rows</div>
  <div class="acts"><button class="pri" data-sv="csv">Download everything (CSV)</button><button data-sv="json">JSON</button><button data-sv="share">Share…</button></div>
+ <div class="acts"><button data-sv="new" id="svNew">Start a new recording</button></div>
  ${askOdo?`<div class="odo"><label>Quick check: what's the odometer right now? <input id="odoIn" inputmode="numeric" placeholder="e.g. 144500"></label> <button data-sv="odo">Save</button></div>`:''}
  <ol class="sub"><li>Tap <b>Download CSV</b>. It saves to your Downloads folder.</li><li>Open your <b>Dakota</b> project in the Claude app, tap <b>+</b>, then attach the file from Downloads.</li><li><b>Share…</b> also works, but the Claude app opens it in a new chat, not your project.</li></ol>`;
  st.lastLog=r;s.scrollIntoView({behavior:'smooth',block:'center'})}
 $('saved').addEventListener('click',async e=>{const b=e.target.closest('[data-sv]');if(!b)return;const l=st.lastLog;if(!l){toast('Open Logs to find it');return}
  if(b.dataset.sv==='odo'){const v=parseInt(($('odoIn').value||'').replace(/\D/g,''),10);if(!v){toast('Type the miles first');return}l.odo=v;ls.set('dakOdo',{mi:v,at:Date.now()});await db.put(l);b.closest('.odo').innerHTML='<span class="sub">Odometer saved: '+v.toLocaleString()+' mi</span>';toast('Odometer saved');return}
- if(b.dataset.sv==='share')share(l);else if(b.dataset.sv==='json'){download(fname(l).replace(/\.csv$/,'.json'),json(l));toast('Saved to Downloads')}else{download(fname(l),csv(l));toast('Saved to Downloads')}});
+ if(b.dataset.sv==='new'){newRec();return}
+ $('svNew').className='pri';if(b.dataset.sv==='share')share(l);else if(b.dataset.sv==='json'){download(fname(l).replace(/\.csv$/,'.json'),json(l));toast('Saved to Downloads')}else{download(fname(l),csv(l));toast('Saved to Downloads')}});
+// One tap to a fresh recording, any time. A running one is saved first. The scanner stays connected; if it is not, this connects.
+async function newRec(){
+ if(st.busy){toast('Still connecting. Recording starts by itself.');return}
+ if(!st.elm){st.wantRec=true;await connect(O.BLE);st.wantRec=false;if(st.elm&&!st.rec)await recStart();return}
+ const had=!!st.rec;if(had)await recStop(true);await recStart();if(had)toast('Saved under Logs. New recording started.')}
+$('newRecBtn').addEventListener('click',newRec);
 function recRow(){const r=st.rec,now=Date.now(),prev=r.last||r.start-1000;
  if(r.last&&now-r.last>5000&&!(r.marks||[]).some(m=>m.gap&&m.t>=r.last-1000))(r.marks=r.marks||[]).push({t:r.last,note:`no rows for ${Math.round((now-r.last)/1000)} s (cause unknown)`,gap:1});r.rows.push([now,...r.keys.map(k=>(st.ts[k]||0)>prev?(st.vals[k]??null):null)]);r.last=now}
 function defaultName(){const h=new Date().getHours();return (h<11?'Morning':h<17?'Afternoon':'Evening')+' drive'}
 function drawRec(){
- const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.classList.toggle('on',!!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');$('recLbl').textContent=st.rec?'Stop recording':'Start recording';
+ $('newRecBtn').hidden=!st.rec;const b=$('recBtn');b.classList.toggle('idle',!st.rec);b.classList.toggle('on',!!st.rec);b.setAttribute('aria-label',st.rec?'Stop recording':'Start recording');$('recLbl').textContent=st.rec?'Stop recording':'Start recording';
  if(st.rec){const e=Math.floor((Date.now()-st.rec.start)/1000);$('clock').textContent=String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0');$('recTxt').textContent=`Recording all ${st.rec.keys.length} sensors · ${st.rec.rows.length.toLocaleString()} rows · tap Stop when done`}
  else{$('clock').textContent='00:00';$('recTxt').textContent=st.elm?`Live. Recording saves every sensor the truck offers${st.sup?' ('+recKeys().length+')':''}, once a second, even ones not on screen.`:'Connect to the truck, then tap Start recording'}
 }
-$('recBtn').addEventListener('click',()=>st.rec?recStop():recStart());
+$('recBtn').addEventListener('click',()=>{if(window.AUTO)AUTO.hold=!!st.rec;st.rec?recStop():recStart()});
 // Big status button on the dashboard: red = not connected, amber = connecting or waiting, blue = paused for a test, green = live data arriving.
 function liveState(){
+ if(st.relinking)return ['s-off','Disconnected · reconnecting',(st.rec?'Nothing is being recorded right now. ':'')+(st.relinking.tries>2?'Tap here to pick the scanner again.':'Trying by itself…')];
+ if(!st.elm&&st.waitKey)return ['s-wait','Waiting for the key','Turn the key to ON, or just start the truck.'+(st.waitKey.v?' Battery at the plug: '+st.waitKey.v.toFixed(1)+' V':'')];
  if(!st.elm)return st.busy?['s-wait','Connecting…','Working on it. No need to tap again.']:['s-off','Not connected','Tap here to connect to the truck'];
  if(st.demo)return ['s-ok','Demo truck','Pretend data, not the real truck'];
  const last=Math.max(0,...Object.values(st.ts));const age=last?(Date.now()-last)/1000:null;
  if(st.pause)return ['s-job','Connected · busy',(TT.running?'Reading trans temp':st.scanMsg||'Running a test or code scan')+'. Gauges resume in a few seconds.'];
- if(age==null||age>6)return ['s-wait','Connected · waiting for data',age==null?'Starting live data…':'No new reading for '+Math.round(age)+' s'];
- return ['s-ok','LIVE · reading the truck',(st.rec?'Recording · ':'')+'last reading '+(age<1.5?'just now':Math.round(age)+' s ago')];
+ if(st.keyOff)return ['s-wait','Connected · the key looks off','No reading for '+Math.round(age)+' s'+(st.rec?', so nothing is being recorded':'')+'. Unplug the scanner if you are done.'];
+ if(age==null||age>6)return ['s-wait',st.rec?'Recording paused · no readings':'Connected · waiting for data',age==null?'Starting live data…':'No new reading for '+Math.round(age)+' s'];
+ return ['s-ok',st.rec?'RECORDING · live':'LIVE · reading the truck',(st.rec?'':'Not recording. ')+'Last reading '+(age<1.5?'just now':Math.round(age)+' s ago')];
 }
 function drawLive(){const b=$('liveBtn');if(!b)return;const [c,t,s]=liveState();if(!b.classList.contains(c)){b.className='livebtn '+c};$('liveTop').textContent=t;$('liveSub').textContent=s;b.setAttribute('aria-label',t+'. '+s);
  const bb=$('bleBtn');bb.textContent=st.busy&&!st.elm?'Connecting…':st.elm&&!st.demo?'Connected ✓ (tap to reconnect)':'Bluetooth';bb.classList.toggle('conok',!!(st.elm&&!st.demo))}
-$('liveBtn').addEventListener('click',()=>{if(st.busy){toast('Still connecting. Give it a few seconds.');return}if(st.elm){toast(st.demo?'Demo truck is running.':'Already connected. Gauges are live.');return}connect(O.BLE)});
+$('liveBtn').addEventListener('click',()=>{if(st.relinking&&!st.busy){connect(O.BLE,{elm:true});return}if(st.busy){toast('Still connecting. Give it a few seconds.');return}if(st.elm){toast(st.demo?'Demo truck is running.':'Already connected. Gauges are live.');return}connect(O.BLE)});
 setInterval(drawLive,500);
 $('markBtn').addEventListener('click',()=>{if(!st.rec){toast('Start recording to mark moments');return}const note=`Mark ${st.rec.marks.length+1}`;st.rec.marks.push({t:Date.now(),note});toast(note+' saved')});
 
@@ -595,17 +670,19 @@ async function readCodesInn(quiet,bg,full){
 async function readCodes(quiet){
  if(!st.elm){toast('Connect first');return}
  if(st.elm.kind==='innova')return readCodesInn(quiet);
- const can=st.elm.can;
+ const can=st.elm.can;let got=false;
  await job(async()=>{
-  const g=async(c,h)=>{try{return O.dtcs(await st.elm.send(c,5000),h,can)}catch(e){log(c+': '+e.message);return[]}};
+  const miss=[];const g=async(c,h)=>{try{const l=await st.elm.send(c,5000);if(!l.some(x=>x.replace(/\s/g,'').replace(/^\d:/,'').startsWith(h)))miss.push(c);return O.dtcs(l,h,can)}catch(e){log(c+': '+e.message);miss.push(c);return[]}};
   const stored=await g('03','43'),pending=await g('07','47'),perm=await g('0A','4A');
-  st.codes={stored,pending,perm,at:Date.now()};
+  got=!miss.includes('03');if(!got)return; // no answer is not the same as no codes
+  st.codes={stored,pending,perm,at:Date.now(),missed:miss};codeHist({at:Date.now(),kind:'scan',codes:[...stored.map(d=>d+' stored'),...pending.map(d=>d+' pending'),...perm.map(d=>d+' permanent')].map(x=>x+' (engine)')});
   st.ff=null;
   if(stored.length){try{const ff={};for(const k of ['load','ect','stft1','ltft1','stft2','ltft2','map','rpm','spd','adv','iat','tps','fss']){const v=O.mode02(await st.elm.send('02'+K(k).pid+'00',2500),K(k));if(v!==null)ff[k]=v}st.ff=ff}catch(e){log('Freeze frame: '+e.message)}}
  });
+ if(!got){log('Codes: the engine computer did not answer, so nothing changed');if(!quiet)toast('No answer to the code request. Try again.');return false}
  await readMonitors();
  log(`Codes: ${st.codes.stored.length} stored, ${st.codes.pending.length} pending, ${st.codes.perm.length} permanent`);
- if(!quiet)toast('Codes read');drawCodes();
+ if(!quiet)toast('Codes read');drawCodes();return true;
 }
 async function readMonitors(){if(!st.elm)return;await job(async()=>{try{st.mon=O.monitors(await st.elm.send('0101',3000))}catch(e){log('Monitors: '+e.message)}},'monitors');drawMon()}
 function drawCodes(){
@@ -652,7 +729,7 @@ function csv(l){
  const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
  const marks=[...(l.marks||[])].sort((a,b)=>a.t-b.t);
  const rows=l.rows.map(r=>{const m=marks.length&&marks[0].t<=r[0]?marks.shift().note:'';return [loc(r[0]),new Date(r[0]).toISOString(),((r[0]-l.start)/1000).toFixed(1),...r.slice(1).map((v,i)=>v==null?'':typeof v==='number'?v.toFixed(Math.max(K(l.keys[i]).dp??0,1)):v),m]});
- if(l.tt&&l.tt.length){head.push('Trans temp (°F, Maddox OEM item 0x042B, raw/64, provisional; one read every 30 s to 2 min)');const q2=l.tt.filter(x=>x.f!=null).sort((a,b)=>a.t-b.t);let j=0;rows.forEach((r,i)=>{const t=l.rows[i][0];let v='';while(j<q2.length&&q2[j].t<=t){v=q2[j].f.toFixed(1);j++}r.push(v)})}
+ if(l.tt&&l.tt.length){head.push('Trans temp (°F, '+ttSrc(l)+', raw/64, provisional; one read every 30 s to 2 min)');const q2=l.tt.filter(x=>x.f!=null).sort((a,b)=>a.t-b.t);let j=0;rows.forEach((r,i)=>{const t=l.rows[i][0];let v='';while(j<q2.length&&q2[j].t<=t){v=q2[j].f.toFixed(1);j++}r.push(v)})}
  head.push('odometer (mi)');rows.forEach((r,i)=>r.push(i===0&&l.odo?l.odo:''));
  const pre=summary(l,true).split('\n').map(x=>'# '+x).join('\n');
  return pre+'\n# ---- recorded data below ----\n'+[head,...rows].map(r=>r.map(x=>q(String(x))).join(',')).join('\n');
@@ -669,7 +746,7 @@ function json(l){
   rows:l.rows.map(r=>{const o={t:loc(r[0]),s:+((r[0]-l.start)/1000).toFixed(1)};r.slice(1).forEach((v,i)=>{if(v!=null)o[l.keys[i]]=v});return o}),
   samples_note:'samples = every single reading with its exact time: [milliseconds after start, sensor key, value]. RPM here is PID 0C from the engine computer.',samples:l.samples||null,
   marks:marks.map(m=>({t:loc(m.t),s:+((m.t-l.start)/1000).toFixed(1),note:m.note})),
-  trans_temp_note:l.tt?'Maddox OEM item 0x042B read with a fresh hello each time; f = raw/64 °F (provisional); f null = the read failed (see err)':undefined,trans_temp:l.tt?l.tt.map(x=>({t:loc(x.t),s:+((x.t-l.start)/1000).toFixed(1),f:x.f,raw:x.raw??null,err:x.err||null})):null,
+  trip:l.trip||null,trans_temp_note:l.tt?ttSrc(l)+'; f = raw/64 °F (provisional); f null = the read failed (see err)':undefined,trans_temp:l.tt?l.tt.map(x=>({t:loc(x.t),s:+((x.t-l.start)/1000).toFixed(1),f:x.f,raw:x.raw??null,err:x.err||null})):null,
   codes:l.codes||null,monitors:l.mon||null,info:l.info||null,
   tests:l.tests||null,requests:l.reqs||null,idle_profiles:l.idle||null,health:l.health||null,page_version:l.ver||null,adapter_firmware:l.fw||null,report:summary(l,true),connection_log:l.clog||null,raw_frames:l.trace||null},null,1);
 }
@@ -685,6 +762,7 @@ function reqLog(e){const h=ls.get('dakReqLog',[]);const el=st.elm||{};
   vehicle:'2008 Dodge Dakota 4.7L'+(st.info.protocol?' · '+st.info.protocol:''),...e});ls.set('dakReqLog',h.slice(-500))}
 function reqLines(from,to){return ls.get('dakReqLog',[]).filter(r=>r.at>=from&&r.at<=to).map(r=>`${loc(r.at)} ${r.what} → ${r.addr||'dongle'} ${r.req}: ${r.ok?'OK':'FAILED'}${r.value!=null?' = '+r.value:''}${r.err?' ('+r.err+')':''} [raw ${r.raw||'none'}] formula: ${r.formula||'–'} · ${r.adapter}${r.firmware?' fw '+r.firmware:''}`)}
 function testsNow(){return {link:linkStats(),battery:ls.get('dakBatt',[]).slice(-3),alternator:ls.get('dakAlt',[]).slice(-3),service_checks:ls.get('dakSvc',null),sweep:ls.get('dakSweep',null),mode06:ls.get('dakM06',null),idle:ls.get('dakIdle',[]).slice(-3),trans_probe:ls.get('dakTT',null),oem:ls.get('dakOEM',null),adapter_check:ls.get('dakQual',null)}}
+const ttSrc=l=>(l.tt||[]).some(x=>/7E0/.test(x.src||'')||/61 18/.test(x.raw||''))?'request 7E0 21 18':'Maddox OEM item 0x042B';
 function summary(l,full){
  const pad=(s,n)=>String(s).padEnd(n),lines=[],f2=v=>v!=null?v.toFixed(2)+' V':'–';
  const vin=l?(l.info&&l.info.vin):st.info.vin;lines.push('2008 Dodge Dakota 4.7L V8'+(vin?' · VIN '+vin:'')+' · page version '+(l&&l.ver?l.ver:VER)+(l&&l.ver&&l.ver!==VER?' (recorded), exported with '+VER:'')+(l&&l.fw?' · dongle firmware '+l.fw:''));
@@ -693,7 +771,8 @@ function summary(l,full){
   lines.push(pad('Sensor',36)+pad('min',10)+pad('avg',10)+pad('max',10)+pad('readings',10)+'every');
   l.keys.forEach((k,i)=>{const p=K(k),v=l.rows.map(r=>r[i+1]).filter(x=>typeof x==='number');if(!v.length){const s=l.rows.map(r=>r[i+1]).filter(Boolean);lines.push(pad(p.label,36)+(s.length?[...new Set(s)].join(', '):'no readings'));return}
    const d=p.dp??1;lines.push(pad(p.label+(p.unit?' '+p.unit:''),36)+pad(Math.min(...v).toFixed(d),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(d),10)+pad(Math.max(...v).toFixed(d),10)+pad(v.length,10)+(v.length>1?Math.round(((l.end||Date.now())-l.start)/1000/v.length)+' s':'–'))});
-  if(l.tt&&l.tt.length){const v=l.tt.filter(x=>x.f!=null).map(x=>x.f);lines.push(pad('Trans temp °F (Maddox, raw/64, provisional)',36)+(v.length?pad(Math.min(...v).toFixed(1),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(1),10)+pad(Math.max(...v).toFixed(1),10)+pad(v.length,10)+(l.tt.length-v.length?(l.tt.length-v.length)+' failed reads':''):'no readings ('+l.tt.length+' failed reads)'))}
+  if(l.tt&&l.tt.length){const v=l.tt.filter(x=>x.f!=null).map(x=>x.f);lines.push(pad('Trans temp °F (raw/64, unconfirmed)',36)+(v.length?pad(Math.min(...v).toFixed(1),10)+pad((v.reduce((a,b)=>a+b,0)/v.length).toFixed(1),10)+pad(Math.max(...v).toFixed(1),10)+pad(v.length,10)+(l.tt.length-v.length?(l.tt.length-v.length)+' failed reads':''):'no readings ('+l.tt.length+' failed reads)'))}
+  if(l.trip&&window.AUTO){const t=AUTO.lines(l);if(t.length)lines.push('','TRIP AND TESTS',...t)}
   if(l.marks&&l.marks.length){lines.push('');lines.push('Marks and gaps: '+l.marks.slice().sort((a,b)=>a.t-b.t).map(m=>`${loc(m.t).slice(11)} ${m.note}`).join('; '))}}
  else{lines.push('Live readings right now'+(st.demo?' · DEMO DATA':''));lines.push('');active().forEach(k=>lines.push(pad(K(k).label,30)+fmt(k,st.vals[k])+' '+K(k).unit))}
  const c=l?l.codes:st.codes,m=l?l.mon:st.mon; // a saved recording only ever shows what was true when it was recorded
@@ -828,7 +907,7 @@ log('Version '+VER+'. Ready. Pick Bluetooth to connect, or Demo truck to try it 
 // Screen off or app switched while recording: note it in the log, and take the wake lock back when the page returns.
 document.addEventListener('visibilitychange',async()=>{
  const r=st.rec,now=Date.now();
- if(document.hidden){if(r){st.hiddenAt=now;(r.marks=r.marks||[]).push({t:now,note:'page hidden (screen off or another app)',gap:1});saveRec(r)}log('Page hidden');return}
+ if(document.hidden){if(r){st.hiddenAt=now;(r.marks=r.marks||[]).push({t:now,note:'page hidden (screen off or another app)',gap:1});saveRec(r)}else st.hiddenAt=now;log('Page hidden');return}
  if(r&&st.hiddenAt){(r.marks=r.marks||[]).push({t:now,note:`page back after ${Math.round((now-st.hiddenAt)/1000)} s`,gap:1})}st.hiddenAt=null;
  log('Page visible again');
  try{if(r&&(!wake||wake.released))wake=await navigator.wakeLock.request('screen');if(st.elm&&(!st.wl||st.wl.released))st.wl=await navigator.wakeLock.request('screen')}catch(e){log('Screen wake lock: '+e.message)}
@@ -839,5 +918,5 @@ document.addEventListener('visibilitychange',async()=>{
 function drawTrace(){const e=st.elm;$('trace').textContent=e&&e.trace?(e.trace.length?e.trace.join('\n'):'Nothing sent yet.'):'Connect in Innova mode to see raw frames. (With an ELM327 adapter, turn on raw logging under Connect.)';const s=linkStats();$('traceStats').textContent=s?`${s.replies} replies · average ${s.avg_ms} ms · slowest ${s.max_ms} ms · ${s.timeouts} timeouts · ${s.checksum_errors} bad frames`:''}
 $('traceBtn').addEventListener('click',drawTrace);
 $('traceCopy').addEventListener('click',async()=>{drawTrace();try{await navigator.clipboard.writeText($('trace').textContent);toast('Raw frames copied')}catch(e){toast('Copy not allowed here')}});
-window.APP={st,ls,loc,esc,job,log};
+window.APP={st,ls,loc,esc,job,log,toast,tl,tracked,reqLog,recStart,recStop,saveRec,readCodes,readCodesInn,readStatusPids:()=>window.readStatusPids&&readStatusPids(),engineRunning,TT,ttRead,route,alertDone,K};
 }
