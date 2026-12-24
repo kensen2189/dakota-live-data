@@ -307,7 +307,7 @@ const ICON={ok:'✓',bad:'✗',run:'…',wait:'○'};
 const put=(id,h)=>{const e=$(id);if(e._h!==h){e._h=h;e.innerHTML=h}},txt=(id,t)=>{const e=$(id);if(e.textContent!==t)e.textContent=t};
 function draw(){
  const v=S.vals,o=k=>isNew(k,30000)&&v[k]!=null,run=!!S.running,seen=S.seen||{};
- {const [c,t]=health();$('health').className=c;txt('health',t)}$('away').hidden=!S.away;if(S.away){$('away').className=S.away.lost?'bad':'good';txt('away',S.away.text)}$('newBtn').hidden=!D.samples.length;
+ {const [c,t]=health();$('health').className=c;txt('health',t)}$('away').hidden=!S.away;if(S.away){$('away').className=S.away.lost?'bad':'good';txt('away',S.away.text)}$('newBtn').hidden=$('newBtn2').hidden=!D.samples.length;$('newBtn2').className=S.saved===D.start?'pri':'';$('dlBtn').className=S.saved===D.start?'':'pri';
  txt('nowTxt',S.now);txt('reqTxt',S.req?'Asking for '+S.req:run&&S.phase!=='off'?'Reading sensors':'');
  put('vals',[['RPM',o('rpm')?v.rpm.toFixed(0):'–'],['Volts',o('volt')?f2(v.volt):'–'],['Coolant',o('ect')?v.ect.toFixed(0)+'°':'–'],['Trans',S.tt!=null&&Date.now()-S.ttAt<120000?S.tt.toFixed(0)+'°':'–']].map(x=>`<div>${x[0]}<span>${x[1]}</span></div>`).join(''));
  $('goBtn').hidden=run;$('goBtn').textContent=D.samples.length?'Connect and carry on':'Connect';$('finBtn').hidden=!run;
@@ -323,9 +323,9 @@ function draw(){
 function drawFeed(){put('feed',D.feed.slice(-80).reverse().map(f=>`<div><small>${lt(f[0])}</small>${f[1]} ${esc(f[2])}</div>`).join(''))}
 $('goBtn').addEventListener('click',start);
 $('finBtn').addEventListener('click',()=>{S.finish=true;doing('Finishing');if(!S.linked)S.stopAll=true});
-$('dlBtn').addEventListener('click',()=>download(D));
+$('dlBtn').addEventListener('click',()=>{download(D);S.saved=D.start;draw()});
 $('away').addEventListener('click',()=>{S.away=null;draw()});
-$('newBtn').addEventListener('click',async()=>{if(S.running){S.renew=true;doing('Starting a new recording')}else{try{await newRecording();doing('New recording ready. Tap Connect.')}catch(e){say('✗','Could not start a new recording: '+e.message);doing('Could not start a new recording. Download this one first.')}draw()}});
+for(const b of ['newBtn','newBtn2'])$(b).addEventListener('click',async()=>{if(S.running){S.renew=true;doing('Starting a new recording')}else{try{await newRecording();doing('New recording ready. Tap Connect.')}catch(e){say('✗','Could not start a new recording: '+e.message);doing('Could not start a new recording. Download this one first.')}draw()}});
 $('old').addEventListener('click',async e=>{const k=e.target.dataset.k;if(k)download(await tx('readonly',s=>s.get(k)))});
 $('resetBtn').addEventListener('click',async()=>{if(S.running){say('…','Tap Finish first.');return}const b=$('resetBtn');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete this recording';return}
  D=fresh();S.vals={};S.ts={};S.seen={};S.tt=null;await save();b.dataset.sure='';b.textContent='Delete this recording';doing('Ready.');drawFeed()});
