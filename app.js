@@ -1,5 +1,5 @@
 {
-const VER=35;
+const VER=36;
 const O=window.OBD,$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -373,7 +373,8 @@ async function m06Probe(){
  $('m06Btn').disabled=true;$('m06Txt').textContent='Asking the engine computer for its test results (can take up to 2 minutes)…';
  let res={at:Date.now(),ok:false};
  await job(async()=>{try{const r=await e.mode06();res.raw=r.raw;
-   if(r.type!==0xda){res.text=O.dongleErr(r.d)+' (raw '+r.raw+'). RS2 only uses Mode 06 on dongle firmware 01.06.03 or newer, so this is most likely the firmware.';return}
+   if(r.type!==0xda){if(e.kind!=='innova'){res.text='The engine computer gave no misfire results through this adapter (raw '+r.raw+').';return}
+    res.text=O.dongleErr(r.d)+' (raw '+r.raw+'). RS2 only uses Mode 06 on dongle firmware 01.06.03 or newer, so this is most likely the firmware.';return}
    const recs=O.parseMode06(r.d);res.ok=recs.length>0;res.recs=recs;
    tl(`Mode 06 raw: ${r.raw}`);
    const mis=recs.filter(x=>x.confirmed);
@@ -437,7 +438,8 @@ $('idleBtn').addEventListener('click',tracked('Idle profile',idleProfile,()=>{if
 // sent through the same single-read command. Counts only if the reply echoes 61 18.
 async function ttProbe(){
  const e=st.elm;if(!e){toast('Connect first');location.hash='setup';return}
- if(!e.probe){toast('This needs the Maddox in Innova mode');return}
+ if(e.enh)return ttEnh(e);
+ if(!e.probe){toast('This needs an ELM327 adapter or the Maddox');return}
  $('ttBtn').disabled=true;let txt;
  await job(async()=>{try{const r=await e.probe(0x21,0x18,3000);const d=r.d;
    const i=d.findIndex((x,k)=>x===0x61&&d[k+1]===0x18);
@@ -446,6 +448,18 @@ async function ttProbe(){
   catch(x){txt='No answer: '+x.message}},'trans temp probe');
  reqLog({what:'Trans temp probe',addr:'dongle',req:'AD 42 [32 00 21 18]',ok:/^Answered/.test(txt),raw:(txt.match(/raw ([^)]*)/)||[])[1]||null,formula:'(256A+B)/64 - 40 (OBDb 2006 Dakota)',err:/^Answered/.test(txt)?null:txt});
  tl('Trans temp probe (21 18): '+txt);ls.set('dakTT',{at:Date.now(),text:txt});$('ttTxt').textContent=txt;$('ttBtn').disabled=false;
+}
+// ELM327 adapters: ask each trans temp candidate in the enhanced register once (read-only, services 21 and 22). None is confirmed on
+// this truck, so each result is shown on its own with its raw bytes and never fed to the gauges.
+async function ttEnh(e){
+ $('ttBtn').disabled=true;$('ttTxt').textContent='Asking for trans temp '+O.ENH.filter(d=>d.id.startsWith('tt_')).length+' different ways…';const out=[];
+ try{await job(async()=>{for(const d of O.ENH.filter(x=>x.id.startsWith('tt_'))){
+   let r;try{r=await e.enh(d)}catch(x){r={ok:false,err:x.message}}
+   const val=r.ok?r.value.toFixed(1)+' '+d.unit:null;
+   reqLog({what:d.name+' (unconfirmed)',addr:d.hdr,req:d.req,ok:r.ok,value:val,raw:r.raw||null,formula:d.formula,err:r.ok?null:r.err});
+   tl(`${d.name}: ${r.ok?val:r.err} [raw ${r.raw||'none'}]`);out.push(`${d.name}: ${r.ok?val+' (raw '+r.raw+')':r.err}`)}},'trans temp probe')}
+ finally{$('ttBtn').disabled=false}
+ const txt='Unconfirmed until it tracks the real temperature. '+out.join('; ');ls.set('dakTT',{at:Date.now(),text:txt});$('ttTxt').textContent=txt;
 }
 $('ttBtn').addEventListener('click',tracked('Trans temp probe',ttProbe));
 async function oemDisc(){

@@ -243,7 +243,7 @@ class ELM{
    :fails.some(n=>/ATSH|ATCAF|Multi/.test(n))?'Basic live data should work, but enhanced reads (trans temp) are unlikely to work: '+fails.join(', ')+'.':'Problems: '+fails.join(', ')+'.';
   return {at:Date.now(),verdict,checks:out}}
  // Enhanced read: point the request at one module (ATSH), read, then point back at everyone (ATSH7DF).
- async enh(def){try{await this.send('ATSH'+def.hdr,2000);const lines=await this.send(def.req,4000);return {...decodeEnh(def,lines),lines}}
+ async enh(def){try{const a=await this.send('ATSH'+def.hdr,2000);if(!a.some(l=>/^OK$/i.test(l)))throw new Error('The adapter refused ATSH '+def.hdr+', so nothing was asked');const lines=await this.send(def.req,4000);return {...decodeEnh(def,lines),lines}}
   finally{try{await this.send('ATSH7DF',2000)}catch(e){}}}
  // Mode 06 on an ELM327/STN adapter: misfire monitors A1-A9 one at a time, standard J1979 records.
  async mode06(){const body=[];const raws=[];for(let m=0xa1;m<=0xa9;m++){try{const l=await this.send('06'+hex(m,1),5000);const b=isoTpBytes(l);raws.push(hex(m,1)+': '+l.join(' '));if(b[0]===0x46)body.push(...b)}catch(e){raws.push(hex(m,1)+': '+e.message)}}
@@ -295,8 +295,9 @@ class ELM{
   if(!first.some(l=>l.replace(/\s/g,'').startsWith('4100')))throw new Error('The truck did not answer. Is the key On? Reply was: '+first.join(' '));
   let r=first;for(const base of [0,0x20,0x40]){
    if(base){try{r=await this.send('01'+hex(base,1),4000)}catch(e){break}}
-   const l=r.map(x=>x.replace(/\s/g,'')).find(x=>x.startsWith('41'+hex(base,1)));if(!l)break;
-   const bits=parseInt(l.slice(4,12),16);for(let i=0;i<32;i++)if(bits&(1<<(31-i)))sup.add(hex(base+1+i,1));
+   // More than one module can answer (engine 7E8, transmission 7E9), in either order, so combine every list.
+   const ls=r.map(x=>x.replace(/\s/g,'')).filter(x=>x.startsWith('41'+hex(base,1))&&x.length>=12);if(!ls.length)break;
+   for(const l of ls){const bits=parseInt(l.slice(4,12),16);for(let i=0;i<32;i++)if(bits&(1<<(31-i)))sup.add(hex(base+1+i,1))}
    if(!sup.has(hex(base+0x20,1)))break;
   }
   try{const d=(await this.send('ATDPN')).join('').replace(/^A/,'');info.protocol=PROTOCOLS[d]||d;this.can=/^[6-9A-C]$/.test(d);L('Protocol: '+info.protocol)}catch(e){}
@@ -591,7 +592,10 @@ const ENH_MISSING=['Desired idle RPM','Commanded vs actual gear','Input and outp
 const NRC={0x10:'general reject',0x11:'service not supported',0x12:'sub-function not supported',0x13:'wrong length',0x22:'conditions not correct',0x31:'request out of range',0x33:'security access denied',0x78:'response pending'};
 // Read one register entry. Validates the echo and length for that entry alone, then applies that entry's formula alone.
 function decodeEnh(def,lines){
- const bytes=isoTpBytes(lines),hx=bytes.map(x=>hex(x,1)).join(''),raw=bytes.map(x=>hex(x,1)).join(' ');
+ let bytes=isoTpBytes(lines);
+ // 7F xx 78 means "still working"; the real answer follows it.
+ while(bytes.length>3&&bytes[0]===0x7f&&bytes[2]===0x78)bytes=bytes.slice(3);
+ const hx=bytes.map(x=>hex(x,1)).join(''),raw=bytes.map(x=>hex(x,1)).join(' ');
  if(!bytes.length)return {ok:false,raw:lines.join(' | '),err:'no data'};
  if(bytes[0]===0x7f)return {ok:false,raw,err:'negative reply: '+(NRC[bytes[2]]||'code '+hex(bytes[2]||0,1))};
  if(!hx.startsWith(def.echo))return {ok:false,raw,err:'reply does not echo '+def.echo};
@@ -601,7 +605,11 @@ function decodeEnh(def,lines){
  return {ok:true,raw,data:d,value:def.f(...d.slice(0,def.bytes))};
 }
 // ELM327 CAN replies with headers off: single frame "61 18 1E 78", or multi-frame "00E" then "0: 46 ..." "1: ...".
+// The last frame of a multi-frame reply is padded to 8 bytes, so cut the answer at the length the adapter printed ("00E").
 function isoTpBytes(lines){const out=[];let multi=false;
+ const cl=lines.map(l=>l.replace(/\s/g,'').toUpperCase()),lens=cl.filter(l=>/^[0-9A-F]{3}$/.test(l));
+ if(lens.length===1){const body=cl.filter(l=>/^[0-9A-F]:([0-9A-F]{2})+$/.test(l)).map(l=>l.slice(2)).join('');
+  if(body)return body.match(/../g).map(x=>parseInt(x,16)).slice(0,parseInt(lens[0],16))}
  for(let l of lines){l=l.replace(/\s/g,'').toUpperCase();if(/^(NODATA|\?|STOPPED|CANERROR|BUSINIT|UNABLE|ERROR)/.test(l))continue;
   if(/^[0-9A-F]{3}$/.test(l)){multi=true;continue}
   const m=l.match(/^([0-9A-F]):([0-9A-F]+)$/);if(m)l=m[2];else if(multi&&/^[0-9A-F]:/.test(l))continue;

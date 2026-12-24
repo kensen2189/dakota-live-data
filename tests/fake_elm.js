@@ -9,7 +9,9 @@ window.__fakeElm=()=>{
  const PCM={'0100':H('41 00 BE 3F A8 13'),'0120':H('41 20 90 15 B0 15'),'0140':H('41 40 7A DC 00 00'),'0101':H('41 01 00 07 E5 00'),
   '010C':H('41 0C 0D 20'),'010D':H('41 0D 00'),'0105':H('41 05 7B'),'010C0D05':H('41 0C 0D 20 0D 00 05 7B'),'0142':H('41 42 36 B0'),
   '0902':[0x49,0x02,0x01,...ascii('1FAKEVIN000000000')],'0904':[0x49,0x04,0x01,...ascii('05150650AB      ')],'03':H('43 00'),'07':H('47 00'),'0A':H('4A 00')};
- const TCM={'0100':H('41 00 80 00 00 00')};
+ // Misfire results: two records for cylinder 1, one for cylinder 2 (multi-frame, so the last frame carries padding).
+ PCM['06A2']=H('46 A2 0B 24 00 00 00 00 FF FF A2 0C 24 00 03 00 00 FF FF');PCM['06A3']=H('46 A3 0C 24 00 05 00 00 FF FF');
+ const TCM={'0100':H('41 00 80 00 00 00'),'2118':H('61 18 1E 78 04'),'2172':H('7F 21 12')};
  O.BLE=class{
   async open(log){this.log=log;log('FAKE ELM327 linked');this.mode='resp';this.st={e:1,h:0,s:1,caf:1,sh:'7DF',sp:0,auto:0,l:0};this.buf=''}
   modes(){return['resp','fast']}
@@ -21,7 +23,7 @@ window.__fakeElm=()=>{
    if(bytes.length<=7||(window.__ek||{}).clone&&!S.h){if(bytes.length>7&&(window.__ek||{}).clone)bytes=bytes.slice(0,6);
     const body=S.caf?(S.h?[bytes.length,...bytes]:bytes):[bytes.length,...bytes];return [(S.h?id+sp:'')+j(body)]}
    // multi-frame
-   const fr=[[0x10|(bytes.length>>8),bytes.length&255,...bytes.slice(0,6)]];for(let k=6,n=1;k<bytes.length;k+=7,n++)fr.push([0x20|(n&15),...bytes.slice(k,k+7)]);
+   const fr=[[0x10|(bytes.length>>8),bytes.length&255,...bytes.slice(0,6)]];for(let k=6,n=1;k<bytes.length;k+=7,n++){const f=[0x20|(n&15),...bytes.slice(k,k+7)];while(f.length<8)f.push(0);fr.push(f)}
    if(S.h||!S.caf)return fr.map(f=>(S.h?id+sp:'')+j(f));
    return [hx(bytes.length).padStart(3,'0'),...fr.map((f,n)=>n.toString(16).toUpperCase()+':'+sp+j(n?f.slice(1):f.slice(2)))]}
   cmd(raw){window.__elmTx.push(raw);const K=window.__ek||{},S=this.st;const c=raw.replace(/\s/g,'').toUpperCase();const echo=S.e?raw+'\r':'';
@@ -42,7 +44,7 @@ window.__fakeElm=()=>{
    let req=c;if(!S.caf){const n=parseInt(c.slice(0,2),16);req=c.slice(2,2+n*2)}
    const lines=[];const tgt=S.sh;
    if((tgt==='7DF'||tgt==='7E0')&&PCM[req])lines.push(...this.fmt('7E8',PCM[req]));
-   if((tgt==='7DF'||tgt==='7E1'||K.clone)&&TCM[req])lines.push(...this.fmt('7E9',TCM[req]));
+   if((tgt==='7DF'||tgt==='7E1'||K.clone)&&TCM[req])lines[K.tcmFirst?'unshift':'push'](...this.fmt('7E9',TCM[req]));
    return this.out(echo+(lines.length?lines.join('\r'):'NO DATA'))}
   async close(){this.onClose&&this.onClose()}
  };
