@@ -24,6 +24,13 @@ ok(q.checks.find(c=>/ATSH/.test(c.name)).result==='pass'&&q.checks.find(c=>/ATCA
 tx=await p.evaluate(()=>window.__elmTx);{const i=tx.lastIndexOf('ATH0');ok(tx.slice(i,i+3).join(',')==='ATH0,ATCAF1,ATSH7DF'&&tx.lastIndexOf('ATH1')<i,'settings restored after the check ('+tx.slice(i,i+3).join(',')+')')}
 await p.waitForTimeout(2500);tx=await p.evaluate(()=>window.__elmTx);ok(tx.slice(-5).some(x=>/^01/.test(x)),'live data resumes after the check');
 ok(!tx.some(x=>/^ATPP|^04$|^ATMA|^ATBRD|^STP/i.test(x.replace(/\s/g,''))),'nothing writes adapter memory or clears codes ('+tx.length+' commands)');
+// Mode 06 and trans temp candidates through the ELM327 adapter
+const tap=async(b,t,re)=>{await p.click(b);await p.waitForFunction(([b,t,re])=>!document.querySelector(b).disabled&&new RegExp(re).test(document.querySelector(t).textContent),[b,t,re],{timeout:60000}).catch(()=>{});return p.textContent(t)};
+let t=await tap('#m06Btn','#m06Txt','test results,|record');ok(/cyl 1: 3, cyl 2: 5/.test(t),'Mode 06 decodes padded multi-frame replies: '+t);
+await p.evaluate(()=>{window.__elmTx.length=0});t=await tap('#ttBtn','#ttTxt','22 B0 10:');
+ok(/7E1 21 18: 81\.9 °F/.test(t)&&/7E1 21 72: negative reply/.test(t)&&/7E0 21 18: no data/.test(t),'trans temp candidates each shown on their own: '+t);
+tx=await p.evaluate(()=>window.__elmTx);{const i=tx.lastIndexOf('22B010');ok(tx[i-1]==='ATSH7E0'&&tx[i+1]==='ATSH7DF','requests go back to every module after the last candidate')}
+ok(!tx.some(x=>/[^\x20-\x7e]/.test(x)),'no Innova bytes sent to the ELM327 adapter');
 ok(!errs.length,'no page errors '+errs.join(' | '));await p.close();
 // 2. a clone that fakes ATCAF0/ATSH and multi-frame, through the normal Bluetooth button (Innova hello first)
 ({p,errs}=await run({clone:1},'#bleBtn'));
@@ -35,5 +42,9 @@ ok(!errs.length,'no page errors '+errs.join(' | '));await p.close();
 // 3. clone whose automatic protocol search fails: falls back to protocol 6
 ({p,errs}=await run({noAuto:1},'#elmBtn'));
 tx=await p.evaluate(()=>window.__elmTx);ok(/Connected/.test(await p.textContent('#connTxt'))&&tx.includes('ATSP6'),'failed auto search falls back to ATSP6 and connects');
+ok(!errs.length,'no page errors '+errs.join(' | '));await p.close();
+// 4. the transmission computer answers 01 00 first: the engine's sensors must still be found
+({p,errs}=await run({tcmFirst:1},'#elmBtn'));
+{const n=await p.evaluate(()=>APP.st.sup.size);ok(n>20,'sensor list combines both modules when the transmission answers first ('+n+')')}
 ok(!errs.length,'no page errors '+errs.join(' | '));await p.close();
 console.log(fail.length?'FAILED '+fail.length:'ALL PASSED');await b.close();srv.close()})();

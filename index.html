@@ -8,7 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=35">
+<link rel="stylesheet" href="style.css?v=36">
 </head>
 <body>
 <header>
@@ -114,8 +114,8 @@
  <div class="card batt" id="sweep"><div><b>Sensor sweep</b> <span class="sub" id="sweepTxt">Asks the engine computer for its own list of sensors (the standard way), then reads every one of them. Takes about a minute. Every answer and every failure goes in the test log.</span></div><button id="sweepBtn">Start sweep</button></div>
  <div class="card batt" id="idle"><div><b>Idle profile (stutter hunt)</b> <span class="sub" id="idleTxt">Engine warm, in Park, foot off the gas. Reads RPM straight from the dongle about 10 times a second for 3 minutes, plus battery voltage, to catch short dips the gauges miss.</span></div><button id="idleBtn">Start idle profile</button></div>
  <div class="card batt" id="qual"><div><b>Check a generic ELM327 adapter</b> <span class="sub" id="qualTxt">For the black "ELM327 v1.5" clones. Connect with the Generic ELM327 button, key ON. Takes about 30 seconds. It checks what the adapter really does: voltage, headers, asking one module, raw CAN frames, multi-frame replies, several sensors at once, and speed. Read-only: nothing is written to the adapter or the truck.</span><div class="sub" id="qualList"></div></div><button id="qualBtn">Check adapter</button></div>
- <div class="card batt" id="m06"><div><b>Misfire counts and monitor tests (Mode 06)</b> <span class="sub" id="m06Txt">The engine computer's own test results, including misfire counts per cylinder. Uses the same request the Innova app uses (found in its code). Read-only. Engine running or after a drive; can take up to 2 minutes. Note: RS2 only uses this on dongle firmware 01.06.03 or newer, and yours reports 01.05.22, so "not supported" is a likely answer. That is harmless.</span></div><button id="m06Btn">Read Mode 06</button></div>
- <div class="card batt" id="tt"><div><b>Experimental: transmission temp (Chrysler 21 18)</b> <span class="sub" id="ttTxt">Asks for trans temp with a documented, read-only Chrysler request, through the same command the gauges use. It will probably come back as normal live data or a refusal. Engine running.</span></div><button id="ttBtn">Try trans temp</button></div>
+ <div class="card batt" id="m06"><div><b>Misfire counts and monitor tests (Mode 06)</b> <span class="sub" id="m06Txt">The engine computer's own test results, including misfire counts per cylinder. Uses the same request the Innova app uses (found in its code). Read-only. Engine running or after a drive; can take up to 2 minutes. The Maddox refused this on Dec 13 (firmware 01.05.22), so use an ELM327 adapter for it.</span></div><button id="m06Btn">Read Mode 06</button></div>
+ <div class="card batt" id="tt"><div><b>Experimental: transmission temp (Chrysler requests)</b> <span class="sub" id="ttTxt">Read-only. With a generic ELM327 adapter it asks four documented Chrysler ways and shows each answer, none confirmed on this truck yet. With the Maddox it will probably be refused; use the trans temp card on the dashboard instead. Engine running.</span></div><button id="ttBtn">Try trans temp</button></div>
  <div class="card batt" id="oem"><div><b>Experimental: list every OEM item (tire pressures, oil life, trans temp…)</b> <span class="sub" id="oemTxt">One read-only request from the Innova app's own code that asks the dongle which extra items it supports, then reads them. The Innova app never uses it on this dongle, so expect a refusal. Harmless.</span></div><button id="oemBtn">Ask for OEM items</button></div>
  <h3 style="margin-top:18px">Test log</h3>
  <pre class="clog" id="tlog"></pre>
@@ -161,7 +161,7 @@
 
 <dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><div class="row"><button id="dNo">Cancel</button><button class="pri" id="dYes"></button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="obd.js?v=35"></script>
-<script src="app.js?v=35"></script>
-<script src="health.js?v=35"></script>
+<script src="obd.js?v=36"></script>
+<script src="app.js?v=36"></script>
+<script src="health.js?v=36"></script>
 </body></html>
