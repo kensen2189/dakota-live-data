@@ -1,29 +1,33 @@
-// First night with the generic ELM327 adapter: a guided, temporary page. Connect, Step 1 (key on, engine off), Step 2 (start and
-// warm up), then an optional drive and cool down. One recording, one download.
+// First night with the generic ELM327 adapter: tap Connect once, and the page follows the truck (key on, engine running, driving,
+// parked again). Sensors always come first; tests are squeezed in between. One recording, one download.
 // Every command passes OBD.checkTest (read-only list), so nothing here can clear codes, run Mode 08 or write adapter memory.
 (()=>{
 const O=window.OBD,$=id=>document.getElementById(id),K=k=>O.BY_KEY[k];
-const VER='firstnight-2';
+const VER='firstnight-3';
 const SC=()=>window.__fnScale||1;                      // tests run the schedule faster with this
 const wait=ms=>new Promise(r=>setTimeout(r,ms/SC()));
 const clk=()=>performance.now()*SC();                   // schedule time; samples always carry real time
 const lt=t=>new Date(t).toLocaleTimeString([], {hour12:true}),esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
 const hx=n=>n.toString(16).toUpperCase().padStart(2,'0'),f1=v=>v==null?'–':v.toFixed(1),f2=v=>v==null?'–':v.toFixed(2);
 const MIN=60000;
-const TT=O.ENH.filter(d=>d.id.startsWith('tt_')),KNOCK=O.ENH.filter(d=>d.group==='Knock'),OTHER=O.ENH.filter(d=>!TT.includes(d)&&!KNOCK.includes(d));
+const TT=O.ENH.filter(d=>d.id.startsWith('tt_'));
 const FAST=['0C','42','0B','11'];                       // RPM, voltage, manifold pressure, throttle: in every read
+const WORKS='tt_7e0_2118';                              // the one trans temp request this truck answers (Dec 23 2026)
+// Service 21 ids the engine computer answered on Dec 23 2026. MOVED ones changed while the engine warmed up. Meanings are not known.
+const FOUND='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1D 1E 1F 20 22 23 25 26 27 2B 2C 2D 2E 2F 30 31 32 35 36 37 38 39 3A 3B 3C 3D 3F 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 64 66 67 6C 6D 6E 6F 70 71 72 75 77 79 7B E0 E1 E5 EA'.split(' ').map(x=>'21'+x);
+const MOVED='10 11 17 18 20 2D 3A 44 45 46 47 48'.split(' ').map(x=>'21'+x);
 
-const STEPS=[
- {id:'connect',title:'Connect',text:'Plug in the scanner. Leave the key OFF, so the first voltage is the battery at rest. Close any other scanner app.',btn:'Connect'},
- {id:'s1',title:'Step 1: key on, truck off',text:'Turn the key to ON but do not start the truck. Keep the headlights and blower off. Then tap the button.',btn:'Key is on. Run Step 1',jump:'Skip to the drive'},
- {id:'s2',title:'Step 2: start the truck',text:'In Park. Tap the button first, then start the truck when the screen says so. It records the start and the warm-up, about 15 to 20 minutes. Stay in Park the whole time.',btn:'Run Step 2',jump:'Skip to the drive'},
- {id:'drive',title:'Drive (optional)',text:'Want to go for a drive? Tap this while parked, put the phone down with the screen on, and leave it alone until you park.',btn:'Yes, record a drive',skip:'No drive tonight'},
- {id:'cool',title:'Cool down',text:'Parked, in Park, engine idling. About 5 minutes.',btn:'Run cool down',skip:'Skip cool down'}
+// The page works out by itself which of these is happening. Tests wait for their turn and never hold up the sensors.
+const PHASES=[
+ {id:'off',title:'Connect',text:'Plug in the scanner and tap Connect. Any time is fine: key off, key on, or engine running. With the key off it also measures the battery at rest.'},
+ {id:'key',title:'Key on, engine off',text:'Starts by itself when the key is on. Start the truck whenever you like; anything unfinished waits.',jobs:['sup','all','codes']},
+ {id:'warm',title:'Engine running, parked',text:'Starts by itself with the engine. The first minute is sensors only, then the tests run in between.',jobs:['sup','all','codes','m6list','m6','finds','qual','enhAll','mods','info','again']},
+ {id:'drive',title:'Driving',text:'Starts by itself when the truck moves. Sensors, trans temp and a few new finds only.',jobs:[]},
+ {id:'cool',title:'Parked after a drive',text:'Starts by itself about a minute after you stop, if the engine is still running.',jobs:['codesC','m6C','againC']}
 ];
-
-const fresh=()=>({page:'DakotaScan first night',ver:VER,start:Date.now(),step:0,status:{},samples:[],raw:[],feed:[],enh:{},marks:[],sup:null,done1:[],todo:[]});
+const fresh=()=>({page:'DakotaScan first night',ver:VER,start:Date.now(),samples:[],raw:[],feed:[],enh:{},marks:[],tests:{},starts:[],sup:null});
 let D=fresh();
-const S={tr:null,elm:null,linked:false,hdr:null,base:'7DF',multi:false,badMulti:0,vals:{},ts:{},rot:0,running:null,finish:false,prog:0,now:'Ready.',timeouts:0,quiet:0,live:false,relinking:false};
+const S={tr:null,elm:null,linked:false,hdr:null,base:'7E0',multi:true,badMulti:0,vals:{},ts:{},rot:0,running:null,phase:'off',finish:false,now:'Ready.',req:'',timeouts:0,quiet:0,live:false,moving:0};
 window.__fn={S,get D(){return D}};
 
 // ---------------- storage: the whole session is kept in this browser until Start over ----------------
@@ -34,8 +38,7 @@ async function save(){try{await tx('readwrite',s=>s.put(D,'cur'))}catch(e){if(!s
 
 // ---------------- messages ----------------
 function say(icon,text){D.feed.push([Date.now(),icon,text]);drawFeed()}
-function doing(t){S.now=t;$('nowTxt').textContent=t}
-function shout(t){$('shout').hidden=!t;$('shout').textContent=t||''}
+function doing(t){S.now=t}
 function mark(note){D.marks.push([Date.now()-D.start,note])}
 
 // ---------------- link ----------------
@@ -50,6 +53,7 @@ async function openLink(){                              // needs a tap: Chrome o
  elm.send=async(cmd,ms=2500)=>{
   const c=O.checkTest(cmd);if(!c.ok||c.inn)throw new Error('Not sent: '+(c.why||'wrong adapter'));
   if(!S.linked)throw new Lost('link lost');
+  if(!S.live)S.req=cmd;
   const t=performance.now(),at=Date.now()-D.start,hdr=S.hdr;let r;
   try{r=await Promise.race([send(cmd,ms),new Promise((_,bad)=>{S.lose=()=>bad(new Lost('link lost'))})]);S.timeouts=0}
   catch(e){D.raw.push([at,hdr,cmd,'! '+e.message,Math.round(performance.now()-t)]);
@@ -94,19 +98,19 @@ async function readPids(pids){                           // several sensors in o
   const b=O.isoTpBytes(await S.elm.send('01'+pids.join(''),2500)),left=new Set(pids);
   if(b[0]===0x41)for(let i=1;i<b.length;){const p=O.BY_PID[hx(b[i])];if(!p||!left.has(p.pid)||i+p.bytes>=b.length)break;keep(p,b.slice(i+1,i+1+p.bytes));left.delete(p.pid);i+=1+p.bytes}
   if(!left.size){S.badMulti=0;return pids.length}
-  if(left.size<pids.length||S.vals.rpm>300)if(++S.badMulti>=4){S.multi=false;say('…','This adapter drops part of grouped answers. Reading sensors one at a time instead.')}
+  if(left.size===pids.length){const l=plain(await S.elm.send('01'+pids[0],2500)).find(l=>l.startsWith('41'+pids[0]));if(!l)return 0}   // key off, not a poor adapter
+  if(++S.badMulti>=4){S.multi=false;say('…','This adapter drops part of grouped answers. Reading sensors one at a time instead.')}
   return pids.length-left.size}
  let n=0;for(const x of pids){const p=O.BY_PID[x],l=plain(await S.elm.send('01'+x,2500)).find(l=>l.startsWith('41'+x)&&l.length>=4+2*p.bytes);
   if(l){keep(p,l.slice(4).match(/../g).slice(0,p.bytes).map(h=>parseInt(h,16)));n++}}
  return n}
 const known=()=>(D.sup||[]).filter(x=>O.BY_PID[x]);
 async function cycle(){                                  // the fast four, plus the next two of the rest. A missed reply only costs that one read
- try{await solid(async()=>{S.live=true;try{await to(S.base);const all=known(),fast=FAST.filter(x=>all.includes(x)),rest=all.filter(x=>!FAST.includes(x)),g=[...fast];
+ try{await solid(async()=>{S.live=true;try{try{await to(S.base)}catch(e){if(e instanceof Lost||S.base==='7DF')throw e;S.base='7DF';S.multi=false;await to('7DF')}const all=known(),fast=FAST.filter(x=>all.includes(x)),rest=all.filter(x=>!FAST.includes(x)),g=[...fast];
   if(!fast.length)g.push('0C');
   for(let i=0;i<2&&rest.length;i++)g.push(rest[S.rot++%rest.length]);
-  const n=await readPids([...new Set(g)]);if(n)S.quiet=0;else if(!S.quiet)S.quiet=clk()}finally{S.live=false}})}catch(e){if(S.stopAll)throw e;S.missed=(S.missed||0)+1;mark('missed a sensor reply: '+e.message);await wait(200)}
- if(S.quiet&&clk()-S.quiet>20000){S.quiet=clk();say('✗','The truck is not answering. Is the key on?')}
- drawVals()}
+  const n=await readPids([...new Set(g)]);if(n)S.quiet=0;else if(!S.quiet)S.quiet=Date.now()}finally{S.live=false}})}catch(e){if(S.stopAll)throw e;S.missed=(S.missed||0)+1;mark('missed a sensor reply: '+e.message);await O.sleep(200)}
+ follow()}
 const rpm=()=>Date.now()-(S.ts.rpm||0)<8000?S.vals.rpm:null;
 async function sensorLists(){const sup=new Set();await to('7DF');
  for(let b=0;b<=0xA0;b+=0x20){const ls=plain(await S.elm.send('01'+hx(b),4000)).filter(l=>l.startsWith('41'+hx(b))&&l.length>=12);if(!ls.length)break;
@@ -117,13 +121,12 @@ async function sensorLists(){const sup=new Set();await to('7DF');
 // ---------------- enhanced requests (unconfirmed on this truck) ----------------
 async function enh(d){
  let r;try{r=await solid(async()=>{await to(d.hdr);return O.decodeEnh(d,await S.elm.send(d.req,3000))})}catch(e){r={ok:false,err:e.message}}
- (D.enh[d.id]=D.enh[d.id]||[]).push({t:Date.now()-D.start,step:S.running,ok:r.ok,value:r.ok&&r.value!=null?+r.value.toFixed(1):null,raw:r.raw||null,err:r.ok?null:r.err,rpm:rpm()??null,ect:S.vals.ect??null});
+ (D.enh[d.id]=D.enh[d.id]||[]).push({t:Date.now()-D.start,step:S.phase,ok:r.ok,value:r.ok&&r.value!=null?+r.value.toFixed(1):null,raw:r.raw||null,err:r.ok?null:r.err,rpm:rpm()??null,ect:S.vals.ect??null});
  return r}
-async function ttRound(all){                             // a candidate that has never answered is retried every other round
- const list=TT.filter(d=>{const h=D.enh[d.id]||[];return h.some(x=>x.ok)||(all&&h.length<5)});if(!list.length)return;
- doing('Trying transmission temp…');const out=[];
- for(const d of list){const r=await enh(d);out.push(`${d.hdr} ${d.req}: ${r.ok?r.value.toFixed(0)+' °F?':r.err}`)}
- const hit=list.some(d=>D.enh[d.id].at(-1).ok);say(hit?'✓':'✗','Transmission temp try: '+out.join(' · ')+(S.vals.ect!=null?` (coolant ${S.vals.ect.toFixed(0)} °F)`:''))}
+async function ttRead(){const d=TT.find(x=>x.id===WORKS),r=await enh(d);
+ if(r.ok){S.tt=r.value;S.ttAt=Date.now()}
+ test('tt','Transmission temp',r.ok?'ok':'bad',r.ok?`${r.value.toFixed(0)} °F, read ${D.enh[d.id].filter(x=>x.ok).length} times`:r.err);
+ say(r.ok?'✓':'✗','Transmission temp: '+(r.ok?r.value.toFixed(0)+' °F':r.err)+(S.vals.ect!=null?` (coolant ${S.vals.ect.toFixed(0)} °F)`:''))}
 function verdict(d){const h=D.enh[d.id]||[],ok=h.filter(x=>x.ok);if(!h.length)return 'not tried';
  if(!ok.length)return `no answer in ${h.length} tries (${h.at(-1).err})`;
  if(!d.bytes){const n=new Set(ok.map(x=>x.raw)).size;return `answered ${ok.length} of ${h.length}, raw ${n>1?'changed ('+n+' different values)':'never changed'}, last ${ok.at(-1).raw}. Meaning unconfirmed`}
@@ -132,32 +135,22 @@ function verdict(d){const h=D.enh[d.id]||[],ok=h.filter(x=>x.ok);if(!h.length)re
  if(ok.length<3)return `${b} °F, only ${ok.length} reading${ok.length>1?'s':''}. Unconfirmed`;
  return b-a>=5?`climbed from ${a} to ${b} °F over ${ok.length} readings. Promising, still to be checked`:`${a} to ${b} °F, did not climb. Unconfirmed`}
 
-// ---------------- search for data nobody has listed for this truck ----------------
-// Read requests only: every Chrysler "local id" (service 21) at the transmission and engine computers, plus the service 22 ids next to
-// the documented ones. Most get "not available". Whatever answers is read again later, to see which numbers move and with what.
-const h4=n=>hx(n>>8)+hx(n&255),span=(a,b,f)=>Array.from({length:b-a+1},(_,i)=>f(a+i));
-const HUNT=[{hdr:'7E1',name:'transmission computer',reqs:span(0,255,i=>'21'+hx(i))},{hdr:'7E0',name:'engine computer',reqs:span(0,255,i=>'21'+hx(i))},
- {hdr:'7E0',name:'engine computer, near the known ids',reqs:[...span(0xb000,0xb03f,i=>'22'+h4(i)),...span(0x01a0,0x01bf,i=>'22'+h4(i))]}];
-const parked=()=>!(S.vals.spd>0&&Date.now()-S.ts.spd<20000);
-async function peek(hdr,req){return solid(async()=>{await to(hdr);const ls=await S.elm.send(req,3000);let b=O.isoTpBytes(ls);while(b.length>3&&b[0]===0x7f&&b[2]===0x78)b=b.slice(3);
- return b[0]===parseInt(req.slice(0,2),16)+0x40&&b[1]===parseInt(req.slice(2,4),16)?{raw:b.map(hx).join(' ')}:{nrc:b[0]===0x7f?b[2]:null}})}
-const note=(x,raw)=>x.reads.push({t:Date.now()-D.start,raw,rpm:rpm()??null,ect:S.vals.ect??null});
-async function hunt(){
- D.found=D.found||[];let asked=0;const all=HUNT.reduce((n,h)=>n+h.reqs.length,0);
- for(const h of HUNT){let no=0,hits=0;
-  for(let i=0;i<h.reqs.length;i++){
-   if(S.finish)return `stopped early after ${asked} requests, ${D.found.length} answered`;
-   if(!parked())throw new Error('stopped because the truck is moving');
-   const r=await peek(h.hdr,h.reqs[i]);asked++;
-   if(r.raw){hits++;let x=D.found.find(x=>x.hdr===h.hdr&&x.req===h.reqs[i]);if(!x)D.found.push(x={hdr:h.hdr,req:h.reqs[i],reads:[]});note(x,r.raw)}
-   no=r.nrc===0x11?no+1:0;if(no>=6){asked+=h.reqs.length-i-1;break}     // "service not supported" six times running: skip the rest
-   if(i%8===7){await cycle();doing(`Searching for new data: ${Math.round(asked/all*100)}%, ${D.found.length} answered`)}}
-  say(hits?'✓':'✗',`Search, ${h.name}: ${hits?hits+' requests answered':'nothing answered'}`)}
- return `${D.found.length} answered in total. They get read again later to see which ones move`}
-async function again(){const f=(D.found||[]).filter(x=>S.running!=='drive'||moved(x)).slice(0,S.running==='drive'?16:60);if(!f.length)return 'nothing to read again';
- for(let i=0;i<f.length;i++){if(S.finish)break;const r=await peek(f[i].hdr,f[i].req);if(r.raw)note(f[i],r.raw);if(i%8===7)await cycle()}
- return `${f.length} read, ${f.filter(moved).length} have changed so far`}
+// ---------------- extra ids found on this truck ----------------
+async function peek(hdr,req){return solid(async()=>{await to(hdr);const b=O.isoTpBytes(await S.elm.send(req,3000));
+ return b[0]===parseInt(req.slice(0,2),16)+0x40&&b[1]===parseInt(req.slice(2,4),16)?b.map(hx).join(' '):null})}
 const moved=x=>new Set(x.reads.map(r=>r.raw)).size>1;
+async function readFinds(list){D.found=D.found||[];let n=0;
+ for(let i=0;i<list.length;i++){doing(`Reading new finds: ${i+1} of ${list.length}`);const raw=await peek('7E0',list[i]);
+  if(raw){n++;let x=D.found.find(x=>x.req===list[i]);if(!x)D.found.push(x={hdr:'7E0',req:list[i],reads:[]});x.reads.push({t:Date.now()-D.start,raw,rpm:rpm()??null,ect:S.vals.ect??null,spd:S.vals.spd??null})}
+  if(i%3===2)await breathe()}
+ return `${n} of ${list.length} answered, ${D.found.filter(moved).length} have changed so far`}
+const movers=()=>[...new Set([...MOVED,...(D.found||[]).filter(moved).map(x=>x.req)])];
+
+// ---------------- sensors first ----------------
+class Later extends Error{}
+// Inside a long test: go back to the sensors for a moment, and give up the turn if the truck has moved on to something else.
+async function breathe(){const p=S.phase;for(let i=0;i<4;i++)await cycle();if(S.finish||S.phase!==p&&p!=='off')throw new Later('')}
+function test(id,name,state,text){D.tests[id]={name,state,text:text||'',t:Date.now()}}
 
 // ---------------- one-off checks. Each returns the line for the feed ----------------
 const ITEMS={
@@ -165,169 +158,156 @@ const ITEMS={
    const extra=D.sup?l.filter(x=>!D.sup.includes(x)):[];const first=!D.sup;D.sup=[...new Set([...(D.sup||[]),...l])];
    const odd=l.filter(x=>!O.BY_PID[x]&&!['01','02','13','1C','41'].includes(x));
    return first?`${l.length} sensors listed`+(odd.length?`. New to us: ${odd.join(' ')} (raw values saved)`:''):extra.length?'New sensors with the engine running: '+extra.join(' '):'Same sensor list as before, nothing new'}],
- all:['Reading every sensor once',async()=>{let n=0;await to(S.base);const k=known();for(const p of k)n+=await readPids([p]);
-   for(const x of D.sup.filter(x=>!O.BY_PID[x]))await S.elm.send('01'+x,2500);drawVals();return `${n} of ${k.length} sensors gave a reading`}],
+ all:['Reading every sensor once',async()=>{let n=0;await to(S.base);const k=known();for(let i=0;i<k.length;i+=6)n+=await readPids(k.slice(i,i+6));
+   for(const x of D.sup.filter(x=>!O.BY_PID[x]))await S.elm.send('01'+x,2500);return `${n} of ${k.length} sensors gave a reading`}],
  qual:['Checking what the new scanner can really do (about 30 seconds)',async()=>{const q=await S.elm.qualify();if(!S.linked)throw new Lost('link lost');S.hdr='7DF';D.adapter=q;
-   if(q.checks.length<5)throw new Error('the check did not finish');useAdapter();return q.verdict+(S.multi?' Grouped reads work, so the recording is faster.':'')}],
+   if(q.checks.length<5)throw new Error('the check did not finish');return q.verdict}],
  codes:['Reading engine codes',async()=>{await to('7DF');const g=async(c,h)=>O.dtcs(await S.elm.send(c,5000),h,true);
    const c={t:Date.now()-D.start,stored:await g('03','43'),pending:await g('07','47'),permanent:await g('0A','4A')},m=O.monitors(await S.elm.send('0101',3000));c.monitors=m;(D.codes=D.codes||[]).push(c);
    const all=[...new Set([...c.stored,...c.pending,...c.permanent])];return (all.length?'Codes: '+all.join(', '):'No engine codes')+(m?`, check engine light ${m.mil?'ON':'off'}`:'')}],
  mods:['Looking for other computers that answer',async()=>{const hit=[];for(let i=0;i<8;i++){await to('7E'+i);const l=plain(await S.elm.send('0100',2500));if(l.some(x=>x.startsWith('4100')))hit.push('7E'+i)}D.modules=hit;return hit.length?'Answered at: '+hit.join(', '):'None answered one at a time'}],
  info:['Reading software numbers',async()=>{await to('7DF');const got=[];for(const c of ['0900','0904','0906','090A']){const b=O.isoTpBytes(await S.elm.send(c,5000));if(b[0]===0x49)got.push(c)}return got.length?'Answered: '+got.join(', ')+' (saved in the file)':'No answer'}],
- enhAll:['Trying knock, line pressure and converter slip',async()=>{let n=0;for(const d of [...KNOCK,...OTHER]){const r=await enh(d);if(r.ok)n++;say(r.ok?'✓':'✗',`${d.name}: ${r.ok?'answered, raw '+r.raw+' (meaning unconfirmed)':r.err}`)}return `${n} of ${KNOCK.length+OTHER.length} answered`}],
- hunt:['Searching for data the Maddox never showed',hunt],
- again:['Reading the new finds again',again],
+ enhAll:['Trying the other trans temp, knock, line pressure and slip requests',async()=>{let n=0;const l=O.ENH.filter(d=>d.id!==WORKS);for(const d of l){if((await enh(d)).ok)n++;await breathe()}return `${n} of ${l.length} answered`+(n?'':'. The truck refuses these, or nobody is at that address')}],
+ finds:['Reading the 103 new finds',()=>readFinds(FOUND)],
+ again:['Reading the new finds that move',()=>readFinds(movers())],
  m6list:['Asking which self-test results exist (Mode 06)',async()=>{await to(S.base);const ids=[];for(let b=0;b<=0xE0;b+=0x20){const l=O.isoTpBytes(await S.elm.send('06'+hx(b),4000));if(l[0]!==0x46||l[1]!==b||l.length<6)break;
     const bits=(l[2]*2**24+l[3]*65536+l[4]*256+l[5]);for(let i=0;i<32;i++)if(Math.floor(bits/2**(31-i))%2)ids.push(b+1+i);if(!ids.includes(b+0x20))break}
    D.mids=ids.filter(x=>x%0x20);return D.mids.length?D.mids.length+' self-test groups listed':'No list came back, so only the misfire ones will be tried'}],
- m6:['Reading self-test results and misfire counts (Mode 06)',async()=>{const ids=D.mids&&D.mids.length?D.mids:[0xa1,0xa2,0xa3,0xa4,0xa5,0xa6,0xa7,0xa8,0xa9];const recs=[];
-   for(let i=0;i<ids.length&&!S.finish;i++){await solid(async()=>{await to(S.base);const b=O.isoTpBytes(await S.elm.send('06'+hx(ids[i]),4000));if(b[0]===0x46)recs.push(...O.parseMode06(b))});if(i%3===2)await cycle()}
-   (D.mode06=D.mode06||[]).push({t:Date.now()-D.start,recs});const mis=recs.filter(x=>x.confirmed);
+ m6:['Self-tests and misfire counts (Mode 06)',async()=>{const ids=D.mids&&D.mids.length?D.mids:[0xa1,0xa2,0xa3,0xa4,0xa5,0xa6,0xa7,0xa8,0xa9];const recs=[],cut=[];
+   for(let i=0;i<ids.length;i++){doing(`Reading self-tests: ${i+1} of ${ids.length}`);await solid(async()=>{await to(S.base);const m=O.mode06Reply(O.isoTpBytes(await S.elm.send('06'+hx(ids[i]),4000)),ids[i]);recs.push(...m.recs);if(m.cut)cut.push(hx(ids[i]))});if(i%3===2)await breathe()}
    if(!recs.length)throw new Error('no results in the standard format');
-   return `${recs.length} results, ${recs.filter(x=>!x.pass).length} outside limits`+(mis.length?'. Misfires: '+mis.map(x=>`cyl ${x.mid-0xa1}: ${x.val}`).join(', '):'. No standard misfire counts')}]
+   (D.mode06=D.mode06||[]).push({t:Date.now()-D.start,recs,cut});const mis=recs.filter(x=>x.confirmed),bad=recs.filter(x=>x.pass===false);
+   return `${recs.length} results, ${bad.length?bad.length+' outside limits ('+[...new Set(bad.map(x=>O.MID_NAME(x.mid)))].join(', ')+')':'none outside limits'}`+(mis.length?'. Misfires: '+(mis.some(x=>x.val)?mis.filter(x=>x.val).map(x=>`cylinder ${x.mid-0xa1}: ${x.val}`).join(', '):'none'):'')}]
 };
-// Enable one-module addressing and grouped reads only when the adapter check proved them.
-function useAdapter(){const p=n=>D.adapter&&(D.adapter.checks.find(c=>c.name.startsWith(n))||{}).result==='pass';S.base=p('Ask one module')?'7E0':'7DF';S.multi=p('Several sensors')&&S.base==='7E0';S.badMulti=0}
-async function item(id){const [name,fn]=ITEMS[id];doing(name+'…');const t=Date.now();
- try{const r=await solid(fn);say('✓',name+': '+r);return true}catch(e){if(S.stopAll)throw e;say('✗',name+': '+e.message);return false}
- finally{if(Date.now()-t>4000&&!['m6','hunt','again'].includes(id))mark(`sensors paused ${Math.round((Date.now()-t)/1000)} s: ${name}`)}}
+ITEMS.codesC=ITEMS.codes;ITEMS.m6C=ITEMS.m6;ITEMS.againC=ITEMS.again;
+async function item(id){const [name,fn]=ITEMS[id];doing(name);test(id,name,'run');const t=Date.now();
+ try{const r=await solid(fn);test(id,name,'ok',r);say('✓',name+': '+r);return true}
+ catch(e){if(S.stopAll)throw e;if(e instanceof Later){test(id,name,'wait','paused, will finish later');return false}
+  test(id,name,'bad',e.message);say('✗',name+': '+e.message);return true}
+ finally{S.req='';if(Date.now()-t>4000&&!['m6','m6C','finds','again','againC','enhAll'].includes(id))mark(`sensors paused ${Math.round((Date.now()-t)/1000)} s: ${name}`)}}
 
-// ---------------- the steps ----------------
+// ---------------- following the truck ----------------
 async function plugVolts(){const v=parseFloat((await S.elm.send('ATRV',2500)).join('').replace(/[^0-9.]/g,''));return v>5&&v<18?v:null}
 const words=v=>v>=12.6?'full':v>=12.4?'about three quarters':v>=12.2?'about half':v>=12?'about a quarter':'very low';
-const RUN={
- async connect(){
-  doing('Pick the scanner in the list (often "OBDII")…');const elm=await openLink();
-  doing('Saying hello to the scanner…');const i=await elm.hello();S.hdr='7DF';D.hw={adapter:i.adapter,desc:i.adapter_desc,name:S.tr.dev&&S.tr.dev.name};
-  say('✓','Scanner connected: '+(i.adapter||'unnamed'));
-  if(D.step>0){await setup();useAdapter();return}
-  const v=[];for(let n=0;n<8;n++){S.prog=n/8;doing('Measuring the battery at rest…');const x=await plugVolts();if(x)v.push(x);draw();await wait(1000)}
-  if(v.length){D.rest=+(v.reduce((a,b)=>a+b,0)/v.length).toFixed(2);D.restAll=v;say('✓',`Battery at rest: ${f2(D.rest)} V at the plug (${words(D.rest)}). Cheap adapters can be off a little; Step 1 compares it with the truck.`)}
-  else say('✗','The scanner gave no voltage. Step 1 uses the truck\'s own reading.')
- },
- async s1(){
-  // The key-on scan is kept short so it does not drain a battery that has been sitting.
-  const t0=clk();doing('Talking to the truck…');let ok=false;
-  for(let n=0;n<30&&!ok&&!S.finish;n++){ok=await solid(async()=>{await S.elm.send(n%2?'ATSP6':'ATSP0',2500);return plain(await S.elm.send('0100',12000)).some(l=>l.startsWith('4100'))}).catch(()=>false);if(!ok){doing('No answer yet. Turn the key to ON…');await wait(3000)}}
-  if(!ok)throw new Error('the truck did not answer. Turn the key to ON (dash lights lit), then tap again');
-  try{D.proto=plain(await S.elm.send('ATDPN',2500)).join('').replace(/^A/,'').slice(0,1)||'6'}catch(e){D.proto='6'}
-  say('✓','The truck is answering.');
-  const volts=async()=>{try{await to('7DF');await readPids(['42'])}catch(e){if(e instanceof Lost)throw e}return Date.now()-(S.ts.volt||0)<5000?S.vals.volt:null};
-  const a=await solid(plugVolts).catch(()=>null),v0=await solid(volts);if(v0!=null){D.keyOn={truck:v0,plug:a};
-   const off=a!=null?a-v0:null;say('✓',`Key-on voltage: ${f2(v0)} V by the truck's computer`+(off!=null&&Math.abs(off)>=0.15?`; the scanner reads ${f2(Math.abs(off))} V ${off>0?'higher':'lower'}`+(D.rest?`, so the real resting voltage is nearer ${f2(D.rest-off)} V`:''):''))}
-  await solid(()=>readPids(['0C']));if(S.vals.rpm>400)say('…','The engine is already running, so this is not a truck-off reading.');
-  const weak=(v0!=null&&v0<11.9)||(D.rest&&D.rest<12);const cap=weak?1.5*MIN:5*MIN;
-  if(weak)say('…','The battery is low, so this step is cut short. The rest runs in Step 2 with the engine on.');
-  const list=weak?['sup','all','codes']:['sup','qual','all','codes','tt','enhAll','mods','info','m6list'],full=['sup','qual','all','codes','tt','enhAll','mods','info','m6list'];
-  D.todo=full.filter(x=>!list.includes(x)&&!['tt','enhAll'].includes(x));
-  for(let i=0;i<list.length;i++){S.prog=i/list.length;draw();const id=list[i];
-   const v=i?await solid(volts):v0;const low=v!=null&&v0!=null&&S.vals.rpm<=400&&i>0&&(v<11.6||v0-v>0.4);
-   if(S.finish||low||clk()-t0>cap){const left=list.slice(i);D.todo=[...left.filter(x=>!['tt','enhAll','codes'].includes(x)),...D.todo];
-    say('…',(low?`Voltage is down to ${f2(v)} V, so I stopped early.`:S.finish?'Stopped early.':'Time limit reached to save the battery.')+' The rest runs in Step 2.');break}
-   if(id==='tt')await ttRound(true);else if(!await item(id)&&id==='sup'){D.todo=['sup',...D.todo]}}
-  const vEnd=await solid(volts);if(vEnd!=null)D.keyOn={...D.keyOn,end:vEnd};
- },
- s2:()=>engineRun({title:'warm-up',wantStart:true,once:['codes','sup','enhAll','hunt','m6list','m6','again'],min:10*MIN,max:20*MIN,tt:45000,quietFor:60000,ready:()=>S.vals.ect>=160}),
- drive:()=>engineRun({title:'drive',once:[],drive:true,tt:30000,quietFor:10000}),
- cool:()=>engineRun({title:'cool down',once:['codes','again','m6','enhAll'],min:4*MIN,max:6*MIN,tt:45000,quietFor:10000,ready:()=>true})
-};
-// Sensors record the whole time. Extras are squeezed in one at a time with at least 6 seconds of sensors between them.
-async function engineRun(o){
- let t0=clk(),started=!o.wantStart,off=0,lastX=0,lastTT=-1e9,lastKnock=clk(),round=0,moving=0,lastC=clk(),told=false,running2=0,remind=clk();
- const queue=o.wantStart?[...new Set([...(D.todo||[]),...o.once])]:[...o.once],total=queue.length||1;let idx=0;const ect0=S.vals.ect;
- if(!D.sup){D.sup=[...FAST,'05','0D','06','08'];}
- if(o.wantStart){await cycle();await cycle();if(rpm()>400){started=true;mark('engine was already running');say('…','The engine is already running, so there is no start to record.')}
-  else{mark('waiting for start');shout('START THE TRUCK NOW');doing('Recording. Waiting for the engine…');say('…','Recording. Start the truck now.')}}
- else if(o.drive){doing('Recording the drive');say('…','Recording. Put the phone down with the screen on. Tap Finish after you park.')}
+const isNew=(k,ms)=>Date.now()-(S.ts[k]||0)<ms;
+function enter(p,text){if(S.phase===p)return;S.phase=p;S.since=clk();S.seen=S.seen||{};S.seen[p]=true;mark('phase: '+PHASES.find(x=>x.id===p).title);say('▶',text)}
+// Runs after every sensor read. Decides from RPM and speed what the truck is doing.
+function follow(){
+ if(!S.running)return;const r=isNew('rpm',8000)?S.vals.rpm:null,c=clk();
+ if(S.quiet&&Date.now()-S.quiet>6000){if(S.phase!=='off')enter('off','The truck stopped answering, so the key looks off. Waiting for it to come back.');return}
+ if(r==null)return;
+ if(S.phase==='key'||S.phase==='off'){
+  if(isNew('volt',3000))S.low=Math.min(S.low??99,S.vals.volt);
+  if(r>0&&r<=400&&!S.cranking){S.cranking=true;mark('cranking seen')}}
+ S.runs=r>400?(S.runs||0)+1:0;S.stops=r===0?(S.stops||0)+1:0;
+ if(S.runs>=2&&(S.phase==='key'||S.phase==='off')){
+  if(S.sawOff){D.starts.push({t:Date.now()-D.start,low:S.low});say('✓',`Engine started. Lowest voltage caught: ${f2(S.low)} V (a quick dip can be missed).`)}
+  S.engineAt=c;S.low=null;S.cranking=false;enter('warm','Engine running. Sensors only for the first minute.')}
+ if(S.stops>=3&&S.phase!=='key'){S.sawOff=true;S.low=null;enter('key',S.engineAt?'The engine is off, key still on.':'Key on, engine off.')}
+ const v=isNew('spd',8000)?S.vals.spd:null;
+ if(v>3&&r>400){S.lastMove=c;if(S.phase!=='drive')enter('drive','Driving. Recording by itself, no need to touch the phone.')}
+ if(S.phase==='drive'){const dt=Math.min(5000,c-(S.tick||c));S.moving+=v>3?dt:0;if(v!=null)D.miles=(D.miles||0)+v*dt/3600000;if(v===0&&c-S.lastMove>45000){const far=S.moving>3*MIN;if(far)for(const j of ['codesC','m6C','againC'])delete D.tests[j];
+  enter(far?'cool':'warm',far?'Parked after a drive. Running the last tests while everything is hot.':'Parked.');S.moving=0}}
+ S.tick=c}
+const isDone=id=>D.tests[id]&&['ok','bad'].includes(D.tests[id].state);
+const jobsLeft=()=>(PHASES.find(p=>p.id===S.phase).jobs||[]).filter(id=>!isDone(id));
+
+async function waitForKey(n){                            // key off: measure the battery and keep asking, gently
+ doing('Waiting for the key. Turn it to ON, or just start the truck.');
+ if(!D.rest&&!S.engineAt){const v=await plugVolts();if(v){(D.restAll=D.restAll||[]).push(v);if(D.restAll.length>=6){D.rest=+(D.restAll.reduce((a,b)=>a+b,0)/D.restAll.length).toFixed(2);say('✓',`Battery at rest: ${f2(D.rest)} V at the scanner. It read 0.23 V low on Dec 23, so nearer ${f2(D.rest+.23)} V (${words(D.rest+.23)}).`)}}}
+ // The Dakota is protocol 6. The adapter's own search takes long with the key off, so it only runs now and then.
+ await to('7DF');await S.elm.send(n%12===11?'ATSP0':'ATSP6',2500);
+ const up=plain(await S.elm.send('0100',n%12===11?12000:3000)).some(l=>l.startsWith('4100'));
+ if(!up){await O.sleep(500);return}
+ D.proto='6';S.quiet=0;S.runs=S.stops=0;say('✓','The truck is answering.');if(!D.sup){try{D.sup=await sensorLists()}catch(e){if(e instanceof Lost)throw e}}
+ for(let i=0;i<4;i++)await cycle();
+ if(S.phase==='off'&&!S.quiet){await cycle();await cycle()}}
+
+async function run(){
+ let n=0,lastX=0,lastTT=-1e9,lastMovers=clk(),offAt=0,said=false,reminded=0;
+ S.phase='off';S.seen={off:true};S.since=clk();S.engineAt=0;S.sawOff=false;S.moving=0;S.quiet=0;S.runs=S.stops=0;S.low=null;S.vals={};S.ts={};
  while(!S.finish){
-  await cycle();const c=clk(),r=rpm();
-  if(!started){
-   if(S.vals.volt!=null&&Date.now()-S.ts.volt<5000)D.crankLow=Math.min(D.crankLow??99,S.vals.volt);
-   if(r>0&&r<=400&&!D.crankAt){D.crankAt=Date.now()-D.start;mark('cranking seen')}
-   running2=r>400?running2+1:0;
-   if(running2>=2){started=true;t0=lastX=lastKnock=clk();D.startAt=Date.now()-D.start;mark('engine running');shout('');say('✓',`Engine started. Lowest voltage caught: ${f2(D.crankLow)} V (a quick dip can be missed).`);doing('Recording the first minute without interruptions…')}
-   else if(c-remind>90000){remind=c;say('…','Still waiting. Start the truck, or turn the key off to save the battery.')}
-   S.prog=0;draw();continue}
-  const age=c-t0;
-  if(r!=null&&r<200){if(!off){off=c;mark('engine stopped');say('…','The engine looks off. Start it again to carry on, or tap Finish.')}}else if(r>400&&off){off=0;mark('engine running again');say('✓','Engine is running again.')}
-  if(o.drive){if(S.vals.spd>20&&Date.now()-S.ts.spd<15000)moving+=c-lastC;S.prog=Math.min(1,Math.min(age/(12*MIN),moving/(6*MIN)));
-   if(S.prog>=1&&!told){told=true;D.longDrive=true;say('✓','That is a long enough drive. Tap Finish once you are parked.');buzz()}}
-  lastC=c;
-  let extra=false;
-  if(!off&&c-lastX>6000){extra=true;
-   if(age>10000&&c-lastTT>o.tt){lastTT=c;await ttRound(round++%2===0);lastX=clk()}
-   else if(age>o.quietFor&&idx<queue.length){await item(queue[idx++]);lastX=clk()}
-   else if(age>o.quietFor&&c-lastKnock>3*MIN){lastKnock=c;const hit=KNOCK.filter(d=>!D.enh[d.id]||D.enh[d.id].some(x=>x.ok));doing('Reading the knock requests again…');for(const d of hit)await enh(d);if((D.found||[]).length)await item('again');lastX=clk()}
-   else extra=false}
-  if(extra)doing(o.drive?'Recording the drive':'Recording '+o.title+(S.vals.ect!=null?`, coolant ${S.vals.ect.toFixed(0)} °F`:''));
-  if(!o.drive){const warm=o.ready===undefined||ect0==null||ect0>=160?1:Math.max(0,Math.min(1,((S.vals.ect??ect0)-ect0)/(160-ect0)));
-   S.prog=Math.min(.99,.4*idx/total+.6*Math.max(age/o.max,Math.min(age/o.min,o.wantStart?warm:1)));
-   if(idx>=queue.length&&age>=o.min&&(o.ready()||age>=o.max))break}
-  draw()}
- shout('');
- // A last set of transmission temp tries at the end of every step, so there is a first and last reading to compare.
- if(started&&!off)await ttRound(true);
+  if(S.phase==='off'){offAt=offAt||clk();try{await solid(()=>waitForKey(n++))}catch(e){if(S.stopAll)throw e;await O.sleep(500)}
+   if(S.phase==='off'&&clk()-offAt>15*MIN){say('…','No answer from the truck for 15 minutes, so I stopped.');break}continue}
+  offAt=0;await cycle();if(S.phase==='off')continue;
+  const c=clk(),age=c-S.since,sinceStart=c-S.engineAt;let did=true;
+  if(S.phase==='key'){
+   const low=isNew('volt',8000)&&S.vals.volt<11.7,late=age>5*MIN;
+   if((low||late)&&c-reminded>MIN){reminded=c;say('…',(low?`Battery is down to ${f2(S.vals.volt)} V. `:'')+'Start the truck or turn the key off, so the battery does not drain.')}
+   doing(low||late?'Start the truck, or turn the key off':jobsLeft().length?'Recording':'Key-on tests are done. Start the truck whenever you like');
+   const j=!low&&!late&&age>3000&&c-lastX>1500?jobsLeft()[0]:null;if(j){await item(j);lastX=clk()}
+   continue}
+  doing(S.phase==='drive'?'Recording the drive':S.phase==='warm'&&sinceStart<MIN?'Recording the start, sensors only':jobsLeft().length?'Recording, next test in a moment':S.phase==='cool'?'All tests are done. Turn the truck off, then tap Finish':'All parked tests are done. Drive whenever you like, or tap Finish');
+  if(c-lastX>4000){
+   if(sinceStart>8000&&c-lastTT>30000){lastTT=c;doing('Reading transmission temp');await ttRead()}
+   else if(S.phase!=='drive'&&sinceStart>MIN&&jobsLeft().length)await item(jobsLeft()[0]);
+   else if(c-lastMovers>3*MIN&&sinceStart>2*MIN&&D.found){lastMovers=c;try{await solid(()=>readFinds(movers()))}catch(e){if(S.stopAll)throw e}}
+   else did=false;
+   if(did){lastX=clk();S.req=''}}
+  if(S.phase==='cool'&&!jobsLeft().length&&!said){said=true;buzz()}if(S.phase==='drive')said=false}
 }
 const buzz=()=>{try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}};
 
-async function runStep(i,skip){
- const s=STEPS[i];if(S.running)return;
- if(skip==='drive'){for(const x of STEPS.slice(i,3))if(D.status[x.id]!=='done')D.status[x.id]='skipped';D.step=3;say('…','Skipped to the drive.');save();draw();return}
- if(skip){D.status[s.id]='skipped';if(s.id==='drive')D.status.cool='skipped';D.step=STEPS.length;say('…',s.skip+'.');ending();save();draw();return}
- if(s.id!=='connect'&&!S.tr){S.needLink=true;draw();return}
- S.running=s.id;S.finish=false;S.stopAll=false;S.prog=0;S.quiet=0;D.status[s.id]='run';if(s.id!=='connect'){mark('start: '+s.title);say('▶',s.title)}wake();draw();
- let ok=false;
- try{await RUN[s.id]();ok=true}catch(e){if(S.stopAll)ok=S.finish;else say('✗',s.title+': '+(e.name==='NotFoundError'?'no scanner picked':e.message)+'.')}
- S.running=null;shout('');$('relinkBtn').hidden=true;
- if(ok){D.status[s.id]='done';if(s.id==='connect'){S.needLink=false;D.step=Math.max(D.step,1)}else D.step=Math.max(D.step,i+1);mark('done: '+s.title);say('✓',s.title+': done.');doing(s.title+': done');buzz();
-  if(D.step>=STEPS.length)ending()}
- else{D.status[s.id]=null;doing('Stopped. Tap the button to try again.');if(s.id==='connect')S.needLink=S.needLink||D.step>0}
- draw();await save();draw()}
-function ending(){doing('All done. Download the file, turn the truck off, and unplug the scanner.')}
+async function start(){
+ if(S.running)return;S.running=true;S.finish=false;S.stopAll=false;wake();let ok=true;
+ try{
+  // A new outing gets its own recording. The older one stays in this browser until it is deleted.
+  const last=D.samples.length?D.start+D.samples.at(-1)[0]:0;if(last&&Date.now()-last>2*60*MIN){await tx('readwrite',s=>s.put(D,'old-'+D.start));D=fresh();listOld()}
+  doing('Pick the scanner in the list (it was OBDBLE last time)');const elm=await openLink();doing('Saying hello to the scanner');
+  const i=await elm.hello();S.hdr=null;await setup();S.base='7E0';S.multi=true;S.badMulti=0;D.hw={adapter:i.adapter,desc:i.adapter_desc,name:S.tr.dev&&S.tr.dev.name};say('✓','Scanner connected: '+(i.adapter||'unnamed'));
+  for(const t of Object.values(D.tests))if(t.state==='run')t.state='wait';
+  await run()}
+ catch(e){ok=S.finish;if(!ok)say('✗','Stopped: '+(e.name==='NotFoundError'?'no scanner picked':e.message)+'.')}
+ S.running=null;S.phase='off';$('relinkBtn').hidden=true;await save();
+ doing(ok&&D.samples.length?'Finished. Download the file and unplug the scanner.':'Stopped. Tap Connect to try again.')}
 
 // ---------------- summary and download ----------------
-function summary(){const L=[],r=s=>L.push(s);
- if(D.rest)r(`Battery at rest: ${f2(D.rest)} V (${words(D.rest)})`);if(D.keyOn)r(`Key on: ${f2(D.keyOn.truck)} V`+(D.keyOn.end!=null?`, ${f2(D.keyOn.end)} V at the end of Step 1`:''));
- if(D.startAt)r(`Lowest voltage caught at start: ${f2(D.crankLow)} V`);
- if(D.adapter)r('Scanner: '+D.adapter.verdict);
+function summary(d=D){const L=[],r=s=>L.push(s),keep=D;D=d;try{
+ if(D.rest)r(`Battery at rest: ${f2(D.rest)} V at the scanner`);if(D.keyOn)r(`Key on: ${f2(D.keyOn.truck)} V`);
+ for(const s of D.starts||[])r(`Engine start, lowest voltage caught: ${f2(s.low)} V`);if(D.startAt)r(`Engine start, lowest voltage caught: ${f2(D.crankLow)} V`);
  if(D.codes){const c=D.codes.at(-1),a=[...new Set([...c.stored,...c.pending,...c.permanent])];r('Engine codes: '+(a.length?a.join(', '):'none'))}
- if(D.mode06){const m=D.mode06.at(-1);r(`Self-tests: ${m.recs.length} results, ${m.recs.filter(x=>!x.pass).length} outside limits`)}
- for(const d of O.ENH)if(D.enh[d.id])r(d.name+': '+verdict(d));
- if(D.found)r(`Search for new data: ${D.found.length} requests answered, ${D.found.filter(moved).length} changed over time`);
+ if(D.mode06){const m=D.mode06.at(-1);r(`Self-tests: ${m.recs.length} results, ${m.recs.filter(x=>x.pass===false).length} outside limits`)}
+ if(D.miles)r(`Driven: ${D.miles.toFixed(1)} miles`);
+ for(const x of O.ENH)if(D.enh[x.id])r(x.name+': '+verdict(x));
+ if(D.found)r(`New finds: ${D.found.length} read, ${D.found.filter(moved).length} changed over time`)}finally{D=keep}
  return L}
-function exportData(){return {...D,exported:new Date().toString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,summary:summary(),
- how_to_read:'samples: [ms since start, sensor, value]. raw: [ms, address, request, reply, ms taken] for everything except the live sensor reads. enh: every try of the unconfirmed Chrysler requests with RPM and coolant at that moment. marks: gaps, start, stop. No VIN is requested.',
+function exportData(d=D){return {...d,exported:new Date().toString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,summary:summary(d),
+ how_to_read:'samples: [ms since start, sensor, value]. raw: [ms, address, request, reply, ms taken] for everything except the live sensor reads. enh: every try of the unconfirmed Chrysler requests with RPM and coolant at that moment. found: raw replies of service 21 ids over time. marks: phases, gaps. No VIN is requested. The adapter cuts replies at about 27 bytes.',
  enhanced_defs:O.ENH.map(d=>({id:d.id,name:d.name,address:d.hdr,request:d.req,formula:d.formula,source:d.src}))}}
 window.__fn.export=exportData;
-function download(){const d=new Date(),p=x=>String(x).padStart(2,'0'),u=URL.createObjectURL(new Blob([JSON.stringify(exportData())],{type:'application/json'})),a=document.createElement('a');
+function download(src){const d=new Date(src.start),p=x=>String(x).padStart(2,'0'),u=URL.createObjectURL(new Blob([JSON.stringify(exportData(src))],{type:'application/json'})),a=document.createElement('a');
  a.href=u;a.download=`dakota-first-night-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}
+async function listOld(){try{const ks=(await tx('readonly',s=>s.getAllKeys())).filter(k=>k!=='cur').sort().reverse();
+ $('old').innerHTML=ks.map(k=>`<button data-k="${esc(k)}">${new Date(+k.slice(4)).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})}</button>`).join('');$('oldBox').hidden=!ks.length}catch(e){}}
 
 // ---------------- screen ----------------
 let wl=null;async function wake(){try{if(navigator.wakeLock&&(!wl||wl.released))wl=await navigator.wakeLock.request('screen')}catch(e){}}
-document.addEventListener('visibilitychange',()=>{if(S.running&&S.running!=='connect')mark(document.hidden?'page hidden':'page visible');if(!document.hidden&&S.running)wake()});
-$('steps').innerHTML=STEPS.map((s,i)=>`<div class="step" id="c_${s.id}" style="margin-bottom:12px"><h2>${s.title}</h2><p>${s.text}</p><button class="bigb pri" data-go="${i}">${s.btn}</button>${s.skip?`<button class="bigb" data-skip="${i}">${s.skip}</button>`:''}${s.jump?`<button class="bigb" data-jump="${i}">${s.jump}</button>`:''}<div class="bar"><i></i></div><div class="pt"></div><button class="bigb" data-fin="${i}">Finish</button></div>`).join('');
-$('steps').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.go)runStep(+b.dataset.go);else if(b.dataset.jump)runStep(+b.dataset.jump,'drive');else if(b.dataset.skip)runStep(+b.dataset.skip,true);
- else if(b.dataset.fin){S.finish=true;doing('Finishing…');if(!S.linked){S.stopAll=true}}});
-function active(){return S.running?STEPS.findIndex(s=>s.id===S.running):(!S.tr||S.needLink)&&D.step<STEPS.length?0:D.step}
-function draw(){const now=active();
- STEPS.forEach((s,i)=>{const c=$('c_'+s.id),run=S.running===s.id,st=D.status[s.id],done=!run&&i!==now&&(st==='done'||st==='skipped');
-  c.className='step'+(i===now?' now':'')+(run?' run':'')+(done?' done':'');
-  // A skipped step keeps a small button, so it can still be run later.
-  const later=st==='skipped'&&done&&!S.running&&S.tr&&!S.needLink&&i<4;c.querySelector('[data-go]').style.display=i===now&&!run?'':later?'block':'none';c.querySelector('[data-go]').textContent=later?'Run it':s.btn;
-  const j=c.querySelector('[data-jump]');if(j)j.style.display=i===now&&!run?'':'none';const k=c.querySelector('[data-skip]');if(k)k.style.display=i===now&&!run?'':'none';
-  c.querySelector('[data-fin]').style.display=run&&s.id!=='connect'?'':'none';c.querySelector('[data-fin]').textContent=s.id==='drive'?'I am parked. Finish the drive':'Finish this step now';
-  c.querySelector('.bar i').style.width=(run?Math.round(S.prog*100):done&&st==='done'?100:0)+'%';
-  c.querySelector('.pt').textContent=run?Math.round(S.prog*100)+'%':done?(st==='done'?'Done ✓':'Skipped'):''});
- if(now!==S.seen){S.seen=now;const c=now<STEPS.length?$('c_'+STEPS[now].id):$('dlCard');if(D.feed.length)setTimeout(()=>c.scrollIntoView({block:'center',behavior:'smooth'}),50)}
- $('dlCard').className='step'+(D.step>=STEPS.length&&!S.running?' now':'');$('dlCard').style.opacity=D.samples.length?1:'';
- $('sumBox').textContent=D.step>=3&&!S.running?summary().join('\n'):'';drawVals()}
-function drawVals(){const v=S.vals,o=k=>S.ts[k]&&Date.now()-S.ts[k]<30000;
- $('vals').innerHTML=[['RPM',o('rpm')?v.rpm.toFixed(0):'–'],['Volts',o('volt')?f2(v.volt):'–'],['Coolant',o('ect')?v.ect.toFixed(0)+'°':'–'],['Readings',D.samples.length]].map(x=>`<div>${x[0]}<span>${x[1]}</span></div>`).join('')}
-function drawFeed(){$('last').innerHTML=D.feed.slice(-3).reverse().map(f=>`<div>${f[1]} ${esc(f[2].length>150?f[2].slice(0,147)+'…':f[2])}</div>`).join('');$('feed').innerHTML=D.feed.slice(-80).reverse().map(f=>`<div><small>${lt(f[0])}</small>${f[1]} ${esc(f[2])}</div>`).join('')}
-$('dlBtn').addEventListener('click',download);
-$('resetBtn').addEventListener('click',async()=>{if(S.running){say('…','Finish the step first.');return}const b=$('resetBtn');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete this session';return}
- D=fresh();S.vals={};S.ts={};await save();b.dataset.sure='';b.textContent='Start over (deletes this session)';doing('Ready.');drawFeed();draw()});
-setInterval(()=>{if(S.running)save()},15000);
-(async()=>{try{const o=await tx('readonly',s=>s.get('cur'));if(o&&o.feed&&o.feed.length&&!S.running){D=o;D.ver=VER;say('…','Picked up your last session. Tap Connect to carry on, or Download to get the file.');if(D.step>=STEPS.length)ending()}}catch(e){}drawFeed();draw()})();
-draw();
+document.addEventListener('visibilitychange',()=>{if(S.running)mark(document.hidden?'page hidden':'page visible');if(!document.hidden&&S.running)wake()});
+$('steps').innerHTML=PHASES.map(p=>`<div class="step" id="p_${p.id}"><h2>${p.title}</h2><p>${p.text}</p><div class="bar"><i></i></div><div class="pt"></div></div>`).join('');
+const ICON={ok:'✓',bad:'✗',run:'…',wait:'○'};
+const put=(id,h)=>{const e=$(id);if(e._h!==h){e._h=h;e.innerHTML=h}},txt=(id,t)=>{const e=$(id);if(e.textContent!==t)e.textContent=t};
+function draw(){
+ const v=S.vals,o=k=>isNew(k,30000)&&v[k]!=null,run=!!S.running,seen=S.seen||{};
+ txt('nowTxt',S.now);txt('reqTxt',S.req?'Asking for '+S.req:run&&S.phase!=='off'?'Reading sensors':'');
+ put('vals',[['RPM',o('rpm')?v.rpm.toFixed(0):'–'],['Volts',o('volt')?f2(v.volt):'–'],['Coolant',o('ect')?v.ect.toFixed(0)+'°':'–'],['Trans',S.tt!=null&&Date.now()-S.ttAt<120000?S.tt.toFixed(0)+'°':'–']].map(x=>`<div>${x[0]}<span>${x[1]}</span></div>`).join(''));
+ $('goBtn').hidden=run;$('goBtn').textContent=D.samples.length?'Connect and carry on':'Connect';$('finBtn').hidden=!run;
+ for(const p of PHASES){const c=$('p_'+p.id),now=run&&S.phase===p.id,js=p.jobs||[],n=js.filter(isDone).length;
+  c.className='step'+(now?' now run':!run&&p.id==='off'?' now':seen[p.id]?' done':'');
+  c.querySelector('.bar').hidden=p.id==='drive'||p.id==='off';const f=js.length?n/js.length:now?0:1;c.querySelector('.bar i').style.width=Math.round(f*100)+'%';
+  const t=now?(p.id==='drive'?`Recording: ${Math.floor((clk()-S.since)/MIN)}:${String(Math.floor((clk()-S.since)/1000)%60).padStart(2,'0')} · ${(D.miles||0).toFixed(1)} miles tonight`:js.length?`${n} of ${js.length} tests done`:'Waiting for the truck'):seen[p.id]?(js.length&&n<js.length?`${n} of ${js.length} done`:'Done ✓'):'';const e=c.querySelector('.pt');if(e.textContent!==t)e.textContent=t}
+ const ids=[...new Set([...(D.tests.tt?['tt']:[]),...(PHASES.find(p=>p.id===S.phase).jobs||[]),...Object.keys(D.tests)])];
+ put('tests',ids.map(id=>{const t=D.tests[id]||{name:ITEMS[id][0],state:'wait',text:''};return `<div class="t ${t.state}"><b>${ICON[t.state]}</b><span>${esc(t.name)}${t.text?`<small>${esc(t.text)}</small>`:t.state==='run'?'<small>running now</small>':''}</span></div>`}).join('')||'<p class="note">Tests show up here once the truck answers.</p>');
+ const ks=known().map(x=>O.BY_PID[x]);txt('sensT',ks.length?`Recording ${ks.length} sensors (${D.samples.length.toLocaleString()} readings)`:'Sensors');
+ if($('sensBox').open)put('sens',ks.map(p=>{const x=v[p.key];return `<div class="${isNew(p.key,3000)?'hot':''}">${esc(p.label)}<span>${x==null?'–':typeof x==='number'?x.toFixed(p.dp??1)+' '+esc(p.unit):esc(x)}</span></div>`}).join(''));
+ txt('sumBox',!run&&D.samples.length?summary().join('\n'):'')}
+function drawFeed(){put('feed',D.feed.slice(-80).reverse().map(f=>`<div><small>${lt(f[0])}</small>${f[1]} ${esc(f[2])}</div>`).join(''))}
+$('goBtn').addEventListener('click',start);
+$('finBtn').addEventListener('click',()=>{S.finish=true;doing('Finishing');if(!S.linked)S.stopAll=true});
+$('dlBtn').addEventListener('click',()=>download(D));
+$('old').addEventListener('click',async e=>{const k=e.target.dataset.k;if(k)download(await tx('readonly',s=>s.get(k)))});
+$('resetBtn').addEventListener('click',async()=>{if(S.running){say('…','Tap Finish first.');return}const b=$('resetBtn');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete this recording';return}
+ D=fresh();S.vals={};S.ts={};S.seen={};S.tt=null;await save();b.dataset.sure='';b.textContent='Delete this recording';doing('Ready.');drawFeed()});
+setInterval(()=>{if(S.running)save()},20000);setInterval(draw,400);
+$('goBtn').disabled=true;                               // until the saved recording is loaded, so a quick tap can't replace it
+(async()=>{try{const o=await tx('readonly',s=>s.get('cur'));if(o&&o.samples){D={...fresh(),...o,ver:VER};if(D.samples.length){doing('Ready. Your last recording is still here.')}}}catch(e){}$('goBtn').disabled=false;listOld();drawFeed();draw()})();
 })();

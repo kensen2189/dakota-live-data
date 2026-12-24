@@ -10,43 +10,45 @@
 <style>
 .xw{max-width:640px;margin:auto;padding:14px;display:grid;gap:12px}
 .live{position:sticky;top:0;z-index:4;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
-.live b{font-size:18px;display:block}
-.vals{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 10px;margin-top:6px}
-.vals div{font-size:13px;color:var(--dim)}.vals span{display:block;font:600 22px/1.1 "Barlow Condensed",sans-serif;color:var(--ink)}
-.step{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:14px;opacity:.6}
-.step h2{margin:0;font-size:22px;font-weight:500}
-.step p{margin:6px 0 0}
-.step .bigb{display:none;width:100%;font-size:21px;padding:16px 12px;margin-top:12px}
-.step.now{opacity:1;border-color:var(--red)}
-.step.now h2{font-size:28px;font-weight:700}
-.step.now .bigb{display:block}
-.step.done{opacity:.5;filter:grayscale(1)}
-.step.done p{display:none}
-.step.done{padding:8px 14px;display:flex;align-items:center;gap:12px}.step.done h2{font-size:18px;flex:1}.step.done .bar{flex:0 0 70px;height:8px;margin:0}.step.done .pt{margin:0}
-.bar{height:16px;border-radius:8px;background:var(--line);overflow:hidden;margin-top:12px;display:none}
-.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .4s}
-.step.run .bar,.step.done .bar{display:block}
+.live b{font-size:19px;line-height:1.25;display:block}#reqTxt{font-size:14px;color:var(--dim);min-height:21px}
+.vals{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 10px;margin-top:4px}
+.vals div{font-size:13px;color:var(--dim)}.vals span{display:block;font:600 24px/1.1 "Barlow Condensed",sans-serif;color:var(--ink)}
+.bigb{width:100%;font-size:21px;padding:16px 12px}
+.step{border-left:4px solid var(--line);padding:4px 0 4px 12px;color:var(--dim)}
+.step h2{margin:0;font-size:18px;font-weight:500}.step p,.step .bar,.step .pt{display:none}
+.step.done{border-color:var(--dim)}.step.done .pt{display:block;font-size:14px}
+.step.now{border-color:var(--red);color:var(--ink);padding:8px 0 8px 12px}.step.now h2{font-size:26px;font-weight:700}
+.step.now p{display:block;margin:4px 0 0}.step.run .bar,.step.run .pt{display:block}
+#steps{display:grid;gap:8px}
+.bar{height:14px;border-radius:7px;background:var(--line);overflow:hidden;margin-top:10px}.step .bar[hidden]{display:none!important}.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .4s}
 .pt{font-size:15px;margin-top:4px}
-#last{font-size:14px;margin-top:6px}#last div{border-top:1px solid var(--line);padding:3px 0;overflow-wrap:anywhere}#last div+div{color:var(--dim)}
-#shout{font:700 32px/1.1 "Barlow Condensed",sans-serif;color:#fff;background:#c0202e;border-radius:12px;padding:18px;margin:8px 0;text-align:center}
-.step.done .bigb{width:auto;font-size:15px;padding:6px 12px;margin:0}.step.done [data-go]{order:3}
+.t{display:flex;gap:10px;padding:6px 0;border-top:1px solid var(--line)}.t b{flex:0 0 18px;text-align:center}.t span{overflow-wrap:anywhere}.t small{display:block;font-size:14px;color:var(--dim)}
+.t.ok b{color:var(--ok)}.t.bad b{color:var(--red)}.t.wait{color:var(--dim)}.t.run{font-weight:600}
+#sens{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:8px 10px;margin-top:8px}
+#sens div{font-size:13px;line-height:1.25;color:var(--dim)}#sens span{display:block;font:600 18px/1.2 "Barlow Condensed",sans-serif}#sens .hot span{color:var(--ink)}
+summary{cursor:pointer;font-weight:600}
 #feed{display:grid;gap:4px;max-height:340px;overflow:auto;font-size:15px}
 #feed div{border-top:1px solid var(--line);padding:4px 0;overflow-wrap:anywhere}#feed small{color:var(--dim);margin-right:6px}
-#sumBox{white-space:pre-wrap;font-size:15px}
+#sumBox{white-space:pre-wrap;font-size:15px;margin-top:8px}#old button{margin:6px 6px 0 0}
 </style>
 </head>
 <body>
-<header><div class="top"><h1>First night <span>v2</span></h1><a href="./" style="margin-left:auto;color:#c3c9d2">DakotaScan</a></div></header>
+<header><div class="top"><h1>First night <span>v3</span></h1><a href="./" style="margin-left:auto;color:#c3c9d2">DakotaScan</a></div></header>
 <div class="xw">
- <div class="live"><b id="nowTxt" role="status">Ready.</b><div id="shout" hidden></div><div class="vals" id="vals"></div><div id="last"></div></div>
+ <div class="live"><b id="nowTxt" role="status">Ready.</b><div id="reqTxt"></div><div class="vals" id="vals"></div></div>
+ <button class="bigb pri" id="goBtn">Connect</button>
  <button class="bigb pri" id="relinkBtn" hidden>Tap to pick the scanner again</button>
  <div id="steps"></div>
- <div class="step" id="dlCard"><h2>Download</h2><p>One file with everything from every step. Send it to Claude.</p><button class="pri" id="dlBtn" style="width:100%;font-size:19px;padding:14px;margin-top:10px">Download everything</button><div id="sumBox" class="note"></div></div>
- <div class="card"><h3 style="margin:0 0 6px">What's happening</h3><div id="feed"></div></div>
- <div class="card"><details><summary>Start over, and what this page sends</summary>
-  <p class="note">Only read requests can be sent. It never clears codes and never commands anything on the truck. Transmission temp, knock, line pressure and converter slip requests come from other Chryslers, so none of them counts as real on this truck until it is checked.</p>
-  <button id="resetBtn">Start over (deletes this session)</button></details></div>
+ <div class="card"><h3 style="margin:0 0 6px">Tests</h3><div id="tests"></div></div>
+ <details class="card" id="sensBox" open><summary id="sensT">Sensors</summary><div id="sens"></div></details>
+ <button class="bigb" id="finBtn" hidden>Finish</button>
+ <div class="card"><h3 style="margin:0 0 6px">Download</h3><p class="note">One file with everything. Send it to Claude.</p><button class="pri" id="dlBtn" style="width:100%;font-size:19px;padding:14px;margin-top:10px">Download everything</button><div id="sumBox" class="note"></div>
+  <div id="oldBox" hidden><p class="note" style="margin-top:12px">Older recordings</p><div id="old"></div></div></div>
+ <details class="card"><summary>What happened, minute by minute</summary><div id="feed"></div></details>
+ <details class="card"><summary>Delete, and what this page sends</summary>
+  <p class="note">Only read requests can be sent. It never clears codes and never commands anything on the truck. The transmission temp request came from another Chrysler and is still being checked on this truck.</p>
+  <button id="resetBtn">Delete this recording</button></details>
 </div>
-<script src="obd.js?v=37"></script>
-<script src="firstnight.js?v=2"></script>
+<script src="obd.js?v=38"></script>
+<script src="firstnight.js?v=3"></script>
 </body></html>

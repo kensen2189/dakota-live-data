@@ -82,6 +82,12 @@ test('trans temp definitions stay separate: each checks its own echo and uses it
  const d=p.O.decodeEnh(E('tt_7e1_2172'),['61 72 1E']);assert.ok(!d.ok&&/too short/.test(d.err));
  const n=p.O.decodeEnh(E('tt_7e1_2172'),['7F 21 12']);assert.ok(!n.ok&&/sub-function not supported/.test(n.err));
  assert.strictEqual(new Set(p.O.ENH.map(d=>d.id)).size,p.O.ENH.length)});
+test('Mode 06 answers from the truck (Dec 23 2026): long ones are cut by the clone, records stay aligned',()=>{const O=page().O;
+ const m=(raw,mid)=>O.mode06Reply(Array.from(O.isoTpBytes(raw.split(' | '))),mid);
+ let r=m('01B | 0:4602070B0188 | 1:0000018802080B | 2:034B0287FFFF02 | 3:81040000000000 | 4:00028201000000',2);
+ assert.strictEqual(r.recs.map(x=>x.tid).join(),[7,8,0x81].join());assert(r.cut&&r.recs.every(x=>x.mid===2&&x.pass));
+ r=m('01B | 0:463C85340000 | 1:000000003C8634 | 2:0000000000003C | 3:9034000C000C10 | 4:CC',0x3c);assert(r.recs.length===3&&!r.cut&&r.recs.every(x=>x.pass));
+ r=m('013 | 0:46A50B240000 | 1:0000FFFFA50C24 | 2:00010000FFFF',0xa5);assert(r.recs.length===2&&r.recs[1].confirmed&&r.recs[1].val===1&&!r.cut)});
 test('multi-frame ELM replies are joined',()=>{const p=page();assert.deepStrictEqual(Array.from(p.O.isoTpBytes(['00B','0: 46 A2 0C 24 00','1: 03 00 00 FF FF'])),[0x46,0xa2,0x0c,0x24,0,3,0,0,0xff,0xff])});
 // --- Innova frame reassembly from captured replies ---
 test('frames split across notifications are reassembled, bad checksum resyncs',()=>{const p=page();
