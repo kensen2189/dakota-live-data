@@ -18,6 +18,8 @@ Nothing here talks to a real truck or dongle.
   - `browser_status.js`: the Tests tab status bar (running, waiting, done, problem, not connected)
   - `browser_elm.js`: a generic BLE ELM327 (the black v1.5 clones) against `fake_elm.js`: the Generic ELM327 button, the normal Bluetooth button falling back from Innova to ELM327, the protocol 6 fallback, and the adapter check catching a clone that fakes ATSH/ATCAF0/multi-frame
 
+  - `browser_auto.js`: the automatic trip card (auto.js) with a simulated truck (`fake_truck.js`) and the ELM327: key off, key on, a start with the scanner dropping out, drive with a late reply, a long red light, post-drive tests, saved by itself, a new recording, connecting while driving, leaving the page, both guided tests, switched off, and a poor clone. About 1 minute; add `main`, `driving`, `guided` or `off` to run one part
+
 ## Maddox experiments page (experiments.html, exp.js, exp_packets.js)
 - `node tests/exp_packets.test.js`: every packet on the page's allowlist matches the reviewed test table byte for byte, and forbidden commands are refused.
 - `node tests/gen_command_register.js --check`: COMMAND_REGISTER.md matches the experiments page code (run without `--check` to regenerate it).

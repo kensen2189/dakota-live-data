@@ -158,7 +158,15 @@ textarea{resize:vertical}
 button.conok{background:#1e8a50;border-color:#1e8a50;color:#fff}
 body.phone #dash.on{display:flex;flex-direction:column}
 body.phone #liveBtn{order:0}body.phone #ttCard{order:1}body.phone #dash .p-only{order:2;margin-bottom:14px}
-body.phone #dash .rec{order:3}body.phone #saved{order:4}body.phone #alert{order:5}
+body.phone #dash .rec{order:3}body.phone #saved{order:0}body.phone #alert{order:5}
 body.phone .ttc{border:2px solid var(--red)}
 body.phone .ttc .num{font-size:64px;line-height:1}
 body.phone .ttc .lab{font-size:16px;font-weight:600;color:var(--ink)}
+
+/* v37: automatic trip card */
+.auto{margin-bottom:14px}.auh{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap}.auto label{display:flex;gap:8px;align-items:center}
+.auto input[type=checkbox]{width:22px;height:22px;min-height:0;padding:0;flex:none}#autoNow{margin:8px 0 10px;font-size:17px;font-weight:600}#autoAway{margin:0 0 10px}
+.aup{border-top:1px solid var(--line);padding:10px 0;opacity:.75}.aup.on{opacity:1;border-left:4px solid #1e8a50;padding-left:10px}.auh>div:first-child b{font-size:17px}
+.aut{display:grid;grid-template-columns:22px minmax(0,1fr);gap:6px;font-size:15px;line-height:1.35;padding:4px 0;color:var(--dim)}.aut b{color:var(--ink)}.aut i{font-style:normal;text-align:center}.aut.ok i{color:var(--ok)}.aut.bad i{color:var(--red)}
+.gd{display:flex;flex-direction:column;gap:8px;margin-top:6px;align-items:flex-start}.gd b{font-size:19px;color:var(--ink)}
+body.phone #autoCard{order:1}
