@@ -248,7 +248,8 @@ class ELM{
  // Mode 06 on an ELM327/STN adapter: misfire monitors A1-A9 one at a time, standard J1979 records.
  async mode06(){const body=[];const raws=[];for(let m=0xa1;m<=0xa9;m++){try{const l=await this.send('06'+hex(m,1),5000);const b=isoTpBytes(l);raws.push(hex(m,1)+': '+l.join(' '));if(b[0]===0x46)body.push(...b)}catch(e){raws.push(hex(m,1)+': '+e.message)}}
   return {type:body.length?0xda:0xdd,d:body.length?body:[0xc2,0x04],raw:raws.join(' | ')}}
- async init(){
+ // hello(): wake the adapter and set it up. Talks only to the adapter, so it works with the key off.
+ async hello(){
   const L=this.log,info={};
   const tryc=async(c,ms=2500)=>{try{return await this.send(c,ms)}catch(e){return null}};
   // A blank line first: clears anything half-typed in the adapter (for example the Innova hello bytes the Bluetooth
@@ -286,6 +287,11 @@ class ELM{
   // OBDLink adapters use an STN chip; STI names it (read-only). Others just answer "?".
   try{const s=(await this.send('STI',2000)).join(' ');if(/STN/i.test(s)){this.stn=s;info.adapter+=' · '+s;L('STN chip: '+s)}}catch(e){}
   try{info.battery=(await this.send('ATRV')).join(' ');L('Battery at the plug: '+info.battery)}catch(e){}
+  return info;
+ }
+ async init(){
+  const L=this.log,info=await this.hello();
+  const tryc=async(c,ms=2500)=>{try{return await this.send(c,ms)}catch(e){return null}};
   L('Talking to the truck (first time can take 10 seconds)…');
   const sup=new Set();
   let first=[];try{first=await this.send('0100',15000)}catch(e){first=[e.message]}L('0100 → '+first.join(' '));

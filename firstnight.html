@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111317">
+<title>New scanner: first night</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=36">
+<style>
+.xw{max-width:640px;margin:auto;padding:14px;display:grid;gap:12px}
+.live{position:sticky;top:0;z-index:4;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.live b{font-size:18px;display:block}
+.vals{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 10px;margin-top:6px}
+.vals div{font-size:13px;color:var(--dim)}.vals span{display:block;font:600 22px/1.1 "Barlow Condensed",sans-serif;color:var(--ink)}
+.step{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:14px;opacity:.6}
+.step h2{margin:0;font-size:22px;font-weight:500}
+.step p{margin:6px 0 0}
+.step .bigb{display:none;width:100%;font-size:21px;padding:16px 12px;margin-top:12px}
+.step.now{opacity:1;border-color:var(--red)}
+.step.now h2{font-size:28px;font-weight:700}
+.step.now .bigb{display:block}
+.step.done{opacity:.5;filter:grayscale(1)}
+.step.done p{display:none}
+.step.done{padding:8px 14px;display:flex;align-items:center;gap:12px}.step.done h2{font-size:18px;flex:1}.step.done .bar{flex:0 0 70px;height:8px;margin:0}.step.done .pt{margin:0}
+.bar{height:16px;border-radius:8px;background:var(--line);overflow:hidden;margin-top:12px;display:none}
+.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .4s}
+.step.run .bar,.step.done .bar{display:block}
+.pt{font-size:15px;margin-top:4px}
+#last{font-size:14px;margin-top:6px}#last div{border-top:1px solid var(--line);padding:3px 0;overflow-wrap:anywhere}#last div+div{color:var(--dim)}
+#shout{font:700 32px/1.1 "Barlow Condensed",sans-serif;color:#fff;background:#c0202e;border-radius:12px;padding:18px;margin:8px 0;text-align:center}
+#feed{display:grid;gap:4px;max-height:340px;overflow:auto;font-size:15px}
+#feed div{border-top:1px solid var(--line);padding:4px 0;overflow-wrap:anywhere}#feed small{color:var(--dim);margin-right:6px}
+#sumBox{white-space:pre-wrap;font-size:15px}
+</style>
+</head>
+<body>
+<header><div class="top"><h1>First <span>night</span></h1><a href="./" style="margin-left:auto;color:#c3c9d2">DakotaScan</a></div></header>
+<div class="xw">
+ <div class="live"><b id="nowTxt" role="status">Ready.</b><div id="shout" hidden></div><div class="vals" id="vals"></div><div id="last"></div></div>
+ <button class="bigb pri" id="relinkBtn" hidden>Tap to pick the scanner again</button>
+ <div id="steps"></div>
+ <div class="step" id="dlCard"><h2>Download</h2><p>One file with everything from every step. Send it to Claude.</p><button class="pri" id="dlBtn" style="width:100%;font-size:19px;padding:14px;margin-top:10px">Download everything</button><div id="sumBox" class="note"></div></div>
+ <div class="card"><h3 style="margin:0 0 6px">What's happening</h3><div id="feed"></div></div>
+ <div class="card"><details><summary>Start over, and what this page sends</summary>
+  <p class="note">Only read requests can be sent. It never clears codes and never commands anything on the truck. Transmission temp, knock, line pressure and converter slip requests come from other Chryslers, so none of them counts as real on this truck until it is checked.</p>
+  <button id="resetBtn">Start over (deletes this session)</button></details></div>
+</div>
+<script src="obd.js?v=37"></script>
+<script src="firstnight.js?v=1"></script>
+</body></html>
