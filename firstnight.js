@@ -14,7 +14,7 @@ const TT=O.ENH.filter(d=>d.id.startsWith('tt_'));
 const FAST=['0C','42','0B','11'];                       // RPM, voltage, manifold pressure, throttle: in every read
 const WORKS='tt_7e0_2118';                              // the one trans temp request this truck answers (Dec 23 2026)
 // Service 21 ids the engine computer answered on Dec 23 2026. MOVED ones changed while the engine warmed up. Meanings are not known.
-const FOUND='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1D 1E 1F 20 22 23 25 26 27 2B 2C 2D 2E 2F 30 31 32 35 36 37 38 39 3A 3B 3C 3D 3F 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 64 66 67 6C 6D 6E 6F 70 71 72 75 77 79 7B E0 E1 E5 EA'.split(' ').map(x=>'21'+x);
+const FOUND='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1D 1E 1F 20 22 23 25 27 2B 2C 2D 2E 2F 30 31 32 35 36 37 38 39 3A 3B 3C 3D 3F 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 64 66 67 6C 6D 6E 6F 70 71 72 75 77 79 7B E0 E5 EA'.split(' ').map(x=>'21'+x);
 const MOVED='10 11 17 18 20 2D 3A 44 45 46 47 48'.split(' ').map(x=>'21'+x);
 
 // The page works out by itself which of these is happening. Tests wait for their turn and never hold up the sensors.
@@ -168,7 +168,7 @@ const ITEMS={
  mods:['Looking for other computers that answer',async()=>{const hit=[];for(let i=0;i<8;i++){await to('7E'+i);const l=plain(await S.elm.send('0100',2500));if(l.some(x=>x.startsWith('4100')))hit.push('7E'+i)}D.modules=hit;return hit.length?'Answered at: '+hit.join(', '):'None answered one at a time'}],
  info:['Reading software numbers',async()=>{await to('7DF');const got=[];for(const c of ['0900','0904','0906','090A']){const b=O.isoTpBytes(await S.elm.send(c,5000));if(b[0]===0x49)got.push(c)}return got.length?'Answered: '+got.join(', ')+' (saved in the file)':'No answer'}],
  enhAll:['Trying the other trans temp, knock, line pressure and slip requests',async()=>{let n=0;const l=O.ENH.filter(d=>d.id!==WORKS);for(const d of l){if((await enh(d)).ok)n++;await breathe()}return `${n} of ${l.length} answered`+(n?'':'. The truck refuses these, or nobody is at that address')}],
- finds:['Reading the 103 new finds',()=>readFinds(FOUND)],
+ finds:['Reading the 101 new finds',()=>readFinds(FOUND)],
  again:['Reading the new finds that move',()=>readFinds(movers())],
  m6list:['Asking which self-test results exist (Mode 06)',async()=>{await to(S.base);const ids=[];for(let b=0;b<=0xE0;b+=0x20){const l=O.isoTpBytes(await S.elm.send('06'+hx(b),4000));if(l[0]!==0x46||l[1]!==b||l.length<6)break;
     const bits=(l[2]*2**24+l[3]*65536+l[4]*256+l[5]);for(let i=0;i<32;i++)if(Math.floor(bits/2**(31-i))%2)ids.push(b+1+i);if(!ids.includes(b+0x20))break}
@@ -276,7 +276,9 @@ function summary(d=D){const L=[],r=s=>L.push(s),keep=D;D=d;try{
  for(const x of O.ENH)if(D.enh[x.id])r(x.name+': '+verdict(x));
  if(D.found)r(`New finds: ${D.found.length} read, ${D.found.filter(moved).length} changed over time`)}finally{D=keep}
  return L}
-function exportData(d=D){return {...d,exported:new Date().toString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,summary:summary(d),
+// 21 26 holds the start of the VIN and 21 E1 looks like a serial number: neither goes into a download.
+const PRIV=/^21(26|E1)$/;
+function exportData(d=D){return {...d,found:(d.found||[]).filter(x=>!PRIV.test(x.req)),raw:(d.raw||[]).filter(x=>!PRIV.test(x[2])),exported:new Date().toString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,summary:summary(d),
  how_to_read:'samples: [ms since start, sensor, value]. raw: [ms, address, request, reply, ms taken] for everything except the live sensor reads. enh: every try of the unconfirmed Chrysler requests with RPM and coolant at that moment. found: raw replies of service 21 ids over time. marks: phases, gaps. No VIN is requested. The adapter cuts replies at about 27 bytes.',
  enhanced_defs:O.ENH.map(d=>({id:d.id,name:d.name,address:d.hdr,request:d.req,formula:d.formula,source:d.src}))}}
 window.__fn.export=exportData;

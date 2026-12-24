@@ -9,9 +9,15 @@ const clk=()=>performance.now()*(window.__autoScale||1);           // tests run 
 const wait=ms=>new Promise(r=>setTimeout(r,ms/(window.__autoScale||1)));
 const hx=n=>n.toString(16).toUpperCase().padStart(2,'0'),f2=v=>v==null?'–':v.toFixed(2);
 const MIN=60000,PARKED=45000,LEG=.2;                                // stopped this long counts as parked; a drive is at least this many miles
-// Service 21 ids the engine computer answered on Dec 23 2026. The 70 MOVED ones changed between a cold and a hot engine. What they mean is not known.
-const FOUND='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1D 1E 1F 20 22 23 25 26 27 2B 2C 2D 2E 2F 30 31 32 35 36 37 38 39 3A 3B 3C 3D 3F 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 64 66 67 6C 6D 6E 6F 70 71 72 75 77 79 7B E0 E1 E5 EA'.split(' ').map(x=>'21'+x);
-const MOVED='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 13 17 18 1A 1D 20 26 27 2C 2D 2F 3A 3B 3C 3D 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4F 50 52 53 54 55 56 57 58 59 5A 5B 5F 60 61 64 66 6D 6E 6F 70 71 72 79 7B EA'.split(' ').map(x=>'21'+x);
+// Service 21 ids the engine computer answered on Dec 23 2026. The 69 MOVED ones changed between a cold and a hot engine. Most are not identified yet.
+// 21 26 (start of the VIN) and 21 E1 (looks like the computer's serial number) also answer. They are left out on purpose: they are private.
+// KEY ones matter for the gear. 21 10: engine RPM, turbine speed and probably output speed (2 bytes each, raw rpm). 21 72: trans temp and pressures.
+const FOUND='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1D 1E 1F 20 22 23 25 27 2B 2C 2D 2E 2F 30 31 32 35 36 37 38 39 3A 3B 3C 3D 3F 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 64 66 67 6C 6D 6E 6F 70 71 72 75 77 79 7B E0 E5 EA'.split(' ').map(x=>'21'+x);
+const MOVED='01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 13 17 18 1A 1D 20 27 2C 2D 2F 3A 3B 3C 3D 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4F 50 52 53 54 55 56 57 58 59 5A 5B 5F 60 61 64 66 6D 6E 6F 70 71 72 79 7B EA'.split(' ').map(x=>'21'+x);
+
+const KEY='10 17 43 44 45 46 53 13 42'.split(' ').map(x=>'21'+x);
+// Replies can come back longer or shorter from one version of the page to the next, so compare only the part both have.
+const moved=x=>{const r=x.reads.map(r=>r.raw),n=Math.min(...r.map(s=>s.length));return new Set(r.map(s=>s.slice(0,n))).size>1};
 
 const elm=()=>!!(st.elm&&st.elm.live);
 const A=window.AUTO={hold:false,phase:'off',since:0,recId:0,running:null,force:null,skipPre:false,leg:0,low:null,sawOff:false,engineAt:0,lastMove:0,away:null,
@@ -37,7 +43,7 @@ async function readFinds(ctx,list){const T=ctx.rec.trip;T.found=T.found||[];let 
    if(b){n++;let x=T.found.find(x=>x.req===req);if(!x)T.found.push(x={req,reads:[]});x.reads.push({t:Date.now()-ctx.rec.start,raw:hexs(b),rpm:fresh('rpm'),ect:st.vals.ect??null,spd:fresh('spd')})}}},'extra readings','7E0');
   await breathe(ctx)}
  if(!n)throw new Error('none of them answered');
- const ch=T.found.filter(x=>new Set(x.reads.map(r=>r.raw)).size>1).length;return `${n} of ${list.length} answered, ${ch} have changed so far. Their meaning is still unknown`}
+ const ch=T.found.filter(moved).length;return `${n} of ${list.length} answered, ${ch} have changed so far. Their meaning is still unknown`}
 // Every self-test group the engine computer lists, a few at a time.
 async function mode06(ctx){const e=st.elm,ids=[],recs=[],cut=[],raw=[];
  await job(async()=>{for(let b=0;b<=0xE0;b+=0x20){const l=O.isoTpBytes(await e.send('06'+hx(b),4000));if(l[0]!==0x46||l[1]!==b||l.length<6)break;
@@ -70,7 +76,7 @@ async function idle(ctx){const t0=Date.now()-ctx.rec.start,end=clk()+45000;
 async function tt(ctx){await ttRead(true);if(!(TT.at&&Date.now()-TT.at<20000))throw new Error(TT.msg||'no answer');return `${TT.f.toFixed(0)} °F${st.vals.ect!=null?', coolant '+Math.round(st.vals.ect)+' °F':''}`}
 const ITEMS={
  volts:['Battery, key on',keyVolts],codes:['Trouble codes',codes],m6:['Misfire counts and self-tests',mode06,1],finds:['Unknown readings that move',c=>readFinds(c,MOVED),1],
- idleP:['Idle check',idle],codesP:['Trouble codes',codes],m6P:['Misfire counts and self-tests',mode06,1],ttP:['Transmission temp, hot',tt],findsP:['All 103 unknown readings, hot',c=>readFinds(c,FOUND),1]};
+ idleP:['Idle check',idle],codesP:['Trouble codes',codes],m6P:['Misfire counts and self-tests',mode06,1],ttP:['Transmission temp, hot',tt],findsP:['All 101 unknown readings, hot',c=>readFinds(c,FOUND),1]};
 const LIST={pre:['volts','codes','m6','finds'],post:['codesP','ttP','m6P','idleP','findsP']};
 const list=p=>LIST[p].filter(id=>elm()||!st.elm&&(!st.rec||!st.rec.trip||st.rec.trip.elm)||!ITEMS[id][2]);
 const res=id=>trip()&&trip().tests[id],done=id=>{const r=res(id);return !!r&&['ok','bad','skip'].includes(r.state)};
@@ -89,7 +95,7 @@ async function item(id){
 // ---------- what is the truck doing? ----------
 const NAMES={off:'Waiting for the truck',pre:'Key on, engine off',warm:'Engine running, parked',drive:'Driving',post:'Parked after the drive'};
 function enter(p){if(A.phase===p)return;const was=A.phase;A.phase=p;A.since=clk();mark('Trip: '+NAMES[p]);log('Trip: '+NAMES[p]);
- if(p==='drive'){A.leg=0;A.force=null;A.parkHits=0;const T=trip();if(T&&was!=='post')T.drove=true}
+ if(p==='drive'){A.leg=0;A.force=null;A.parkHits=0;A.inGear=false;const T=trip();if(T&&was!=='post')T.drove=true}
  if(p==='post'){const T=trip();A.told=false;if(T){if(T.postRuns)for(const id of LIST.post)if(done(id)){(T.earlier=T.earlier||[]).push({id,...T.tests[id]});delete T.tests[id]}T.postRuns=(T.postRuns||0)+1}}}
 function follow(){
  const r0=st.rec;if(r0&&r0.id!==A.recId){A.recId=r0.id;r0.trip={elm:elm(),started:Date.now(),tests:{},starts:[],miles:0,found:[],restPlug:st.restPlug&&Date.now()-st.restPlug.at<10*MIN?+st.restPlug.v.toFixed(2):null};A.skipPre=false;A.force=null;A.told=false;A.done=false}
@@ -111,7 +117,7 @@ function follow(){
  if(v>3&&r>400){A.lastMove=c;if(A.phase!=='drive')enter('drive');return}
  if(A.phase==='drive'){
   if(A.manualDrive&&r>400){if(v===0&&!A.lastMove)A.lastMove=c}
-  const off=A.stops>=3,still=v===0&&c-A.lastMove>(A.parkHits>=2?0:PARKED);
+  const off=A.stops>=3,still=v===0&&!A.inGear&&c-A.lastMove>(A.parkHits>=2?0:PARKED);
   if(off||still){A.manualDrive=false;enter(A.leg>=LEG||T&&T.miles>=LEG&&T.drove&&A.leg>.02?'post':off?'pre':'warm')}
   return}
  if(A.phase==='post')return;
@@ -158,7 +164,7 @@ function now(){
  if(st.keyOff)return left('post').length&&trip()&&trip().drove?'Key off. Turn it back ON to finish the post-drive tests, or tap Stop to save.':'Waiting for the key.';
  if(A.phase==='pre')return (fresh('volt')??99)<11.7||c-A.since>5*MIN?'Start the truck or turn the key off, so the battery does not drain.':left('pre').length&&!A.skipPre?'Pre-drive tests are starting. You can start the truck any time.':'Pre-drive tests are done. Start the truck whenever you like.';
  if(A.phase==='warm')return left('pre').length&&!A.skipPre&&A.want()?(c-A.engineAt<MIN?'Recording the start, sensors only for the first minute. Drive off any time.':'Next test in a moment. Drive off any time.'):'Ready. Drive whenever you like.';
- if(A.phase==='drive'){const s=c-A.lastMove;return fresh('spd')===0&&A.leg>=LEG&&s>4000&&A.want()?`Stopped. Post-drive tests start in ${Math.max(0,Math.ceil((PARKED-s)/1000))} s if you stay parked, or tap Start now.`:'Recording the drive. No need to touch the phone.'}
+ if(A.phase==='drive'){const s=c-A.lastMove;return fresh('spd')===0&&A.leg>=LEG&&s>4000&&A.want()?A.inGear?'Stopped, still in gear. The post-drive tests wait until you shift into Park.':`Stopped. Post-drive tests start in ${Math.max(0,Math.ceil((PARKED-s)/1000))} s if you stay parked, or tap Start now.`:'Recording the drive. No need to touch the phone.'}
  if(A.phase==='post')return left('post').length?'Running the post-drive tests. Leave the engine running.':'All done. Turn the truck off. It saves by itself.';
  return 'Reading the truck…'}
 // Buttons and test lines are replaced only when they change, each on their own: replacing a button while a finger is on it loses the tap.
@@ -178,10 +184,10 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){gone=Date.
  const ts=[from];for(let i=r.samples.length-1;i>=0&&r.start+r.samples[i][0]>=from;i--)ts.push(r.start+r.samples[i][0]);ts.push(to);ts.sort((a,b)=>a-b);let lost=0;for(let i=1;i<ts.length;i++)if(ts[i]-ts[i-1]>5000)lost+=ts[i]-ts[i-1];
  A.away=lost?`You were away for ${mmss(to-from)}. No readings for ${mmss(lost)} of that, and the recording shows it as a gap. Phones pause a hidden page after about a minute.`:`You were away for ${mmss(to-from)}. It kept recording the whole time.`;mark(A.away);draw()});
 
-// ---------- guided comparisons: read all 103 unknown items in each position and list exactly what changed ----------
+// ---------- guided comparisons: read all 101 unknown items in each position and list exactly what changed ----------
 const GUIDES={
- shift:{name:'Shift test',box:'shift',ready:()=>fresh('rpm')<100?'':'Turn the engine OFF and the key back to ON first.',
-  intro:'Key ON, engine OFF, level ground, parking brake on, foot on the brake pedal the whole time.',
+ shift:{name:'Shift test',box:'shift',ready:()=>fresh('rpm')>400?'':'Start the engine first and let it idle.',
+  intro:'Engine idling, level ground, nobody in front or behind. Parking brake ON and your foot firmly on the brake the whole time.',
   steps:[['P','Leave it in PARK.'],['R','Move the shifter to REVERSE.'],['N','Move the shifter to NEUTRAL.'],['D','Move the shifter to DRIVE.'],['P2','Move the shifter back to PARK.']]},
  what:{name:'One change at a time',box:'what',ready:()=>fresh('rpm')>400?'':'Start the engine first.',
   intro:'Engine running and warm, in PARK, parking brake on.',
@@ -198,15 +204,21 @@ async function guide(k){
    for(let j=0;j<FOUND.length;j+=6){if(G.cancel)throw new Error('stopped');txt.innerHTML=`<div class="gd"><b>Hold it there. Reading ${j} of ${FOUND.length}…</b></div>`;
     await job(async()=>{for(const req of FOUND.slice(j,j+6)){try{const b=await peek(req);if(b)s.raw[req]=hexs(b)}catch(x){if(st.elm!==ctx.e||st.elm.down)throw x}}},g.name,'7E0');
     await breathe(ctx,150)}
+   if(k==='shift'){s.key=[];for(let j=0;j<4;j++){await job(async()=>{for(const req of KEY){const b=await peek(req);if(b)s.key.push([Date.now()-rec.start,req,hexs(b),fresh('rpm')])}},g.name,'7E0');await breathe(ctx,200)}}
    s.rpm=fresh('rpm');if(!Object.keys(s.raw).length)throw new Error('nothing answered');out.steps.push(s);navigator.vibrate&&navigator.vibrate(200)}}
  catch(e){err=e instanceof Later?({moving:'the truck moved',connection:'the connection dropped'})[e.message]||e.message:e.message}
  G=null;btn.textContent='Start';out.err=err;(rec.trip.guides=rec.trip.guides||[]).push(out);
  let t;if(err)t=`Not finished: ${err}. ${out.steps.length} of ${g.steps.length} positions are saved in the recording.`;
- else if(k==='shift'){const c=parkBytes(out.steps);ls.set('dakPark',c.length?{at:Date.now(),c}:null);
-  t=c.length?`Found ${c.length} value${c.length>1?'s':''} that differ only in Park. The best is ${where(c[0])}: P ${hx(c[0].P)}, R ${hx(c[0].R)}, N ${hx(c[0].N)}, D ${hx(c[0].D)}. From now on the post-drive tests can start as soon as you shift into Park. It is checked against your speed while you drive and dropped if it turns out wrong.`:'No value was different in Park only. This truck may not report the gear here, so the post-drive tests keep waiting for 45 seconds at a stop.'}
+ else if(k==='shift'){const tb=turbine(out.steps),c=parkBytes(out.steps);out.turbine=tb;ls.set('dakPark',tb.ok||c.length?{at:Date.now(),turb:tb.ok,c}:null);
+  t=tb.ok?`It works. Turbine speed by position: ${tb.text}. From now on the page can tell Park or Neutral from sitting in gear at a red light, so the post-drive tests start within seconds of shifting into Park and never at a light in Drive.`:c.length?`Turbine speed did not settle it (${tb.text}). `+`Found ${c.length} value${c.length>1?'s':''} that differ only in Park. The best is ${where(c[0])}: P ${hx(c[0].P)}, R ${hx(c[0].R)}, N ${hx(c[0].N)}, D ${hx(c[0].D)}. From now on the post-drive tests can start as soon as you shift into Park. It is checked against your speed while you drive and dropped if it turns out wrong.`:`Turbine speed did not settle it (${tb.text}) and no value was different in Park only. This truck may not report the gear here, so the post-drive tests keep waiting for 45 seconds at a stop.`}
  else{const d=changed(out.steps);t=d.length?'Changed and came back: '+d.join('; ')+'. Send me the recording to work out what they are.':'Nothing changed with these switches and also came back afterwards.'}
  txt.textContent=t;tl(g.name+': '+t);ls.set('dakGuide_'+k,{at:Date.now(),text:t});if(st.rec===rec)window.APP.saveRec(rec)}
 const bytes=(s,req)=>s.raw[req]?s.raw[req].split(' ').map(x=>parseInt(x,16)):null;
+// 21 10 holds engine RPM and turbine speed. In Park and Neutral the turbine spins with the engine; in gear with the brakes on it stands still.
+const ratio=b=>{const r=b[2]<<8|b[3],t=b[4]<<8|b[5];return b.length>=6&&r>400&&r<8000?{r,t,x:t/r}:null};
+function turbine(steps){const o={};for(const s of steps){const v=(s.key||[]).filter(x=>x[1]==='2110').map(x=>ratio(x[2].split(' ').map(h=>parseInt(h,16)))).filter(Boolean);o[s.id]=v.length>=2?v:null}
+ const all=(id,f)=>!!o[id]&&o[id].every(v=>f(v.x)),up=x=>x>.6&&x<1.2,down=x=>x<.25;
+ return {ok:['P','N','P2'].every(i=>all(i,up))&&['R','D'].every(i=>all(i,down)),text:steps.map(s=>`${s.id==='P2'?'P again':s.id} ${o[s.id]?o[s.id].at(-1).t+' rpm':'no reading'}`).join(', ')}}
 const where=c=>`${c.req.slice(0,2)} ${c.req.slice(2)}, byte ${c.i-1}`;
 // Bytes that are the same both times in Park and different in R, N and D. Best first: all four positions distinct.
 function parkBytes(steps){const [P,R,N,D,P2]=steps,o=[];
@@ -221,23 +233,27 @@ for(const k in GUIDES){const g=GUIDES[k],run=tracked(g.name,()=>guide(k));
  $(g.box+'Btn').addEventListener('click',()=>{if(G&&G.k===k){G.cancel=true;G.stop&&G.next&&G.stop();return}if(G){toast('Finish the other one first');return}run()});
  $(g.box+'Txt').addEventListener('click',e=>{if(e.target.closest('[data-gn]')&&G&&G.next)G.next()});
  const old=ls.get('dakGuide_'+k,null);if(old)$(g.box+'Txt').textContent=loc(old.at)+': '+old.text}
-// Uses the Park value found by the shift test: read it every 2 s while stopped, and test it against real driving once a minute.
+// With the shift test passed on turbine speed: at a stop, 21 10 tells Park or Neutral from sitting in gear. Otherwise it
+// uses the Park value found by the shift test: read it every 2 s while stopped, and test it against real driving once a minute.
 let parkBusy=false,parkAt=0;
 async function parkWatch(){
- const P=ls.get('dakPark',null),c=P&&P.c&&P.c[0];if(!c||parkBusy||A.phase!=='drive'||!elm()||st.elm.down||st.pause||st.keyOff)return;
- const v=fresh('spd',5000);if(v==null||v>0&&v<10)return;const t=clk();if(t-parkAt<(v?MIN:2000))return;parkAt=t;parkBusy=true;
- try{const b=await job(()=>peek(c.req),'park check','7E0');if(b&&b[c.i]!=null){const is=b[c.i]===c.P;
+ const P=ls.get('dakPark',null),c=P&&P.c&&P.c[0];if(!P||!P.turb&&!c||parkBusy||A.phase!=='drive'||!elm()||st.elm.down||st.pause||st.keyOff)return;
+ const v=fresh('spd',5000);if(v==null||v>0&&(v<10||P.turb)){if(v>0){A.parkHits=0;A.inGear=false}return}const t=clk();if(t-parkAt<(v?MIN:2000))return;parkAt=t;parkBusy=true;
+ try{if(P.turb){const b=await job(()=>peek('2110'),'park check','7E0'),q=b&&ratio(b);if(q){A.inGear=q.x<.25;A.parkHits=q.x>.6&&q.x<1.2?(A.parkHits||0)+1:0}parkBusy=false;return}
+  const b=await job(()=>peek(c.req),'park check','7E0');if(b&&b[c.i]!=null){const is=b[c.i]===c.P;
   if(v>=10){A.parkHits=0;if(is){P.c.shift();ls.set('dakPark',P.c.length?P:null);log(`Park check: ${where(c)} reads the same while driving, so it is not the gear. Dropped.`)}}
   else A.parkHits=is?(A.parkHits||0)+1:0}}catch(e){}
  parkBusy=false}
 
-// While driving: three of the unknown readings every 10 seconds, taking turns, so there is something to compare with speed and RPM.
+// While driving: turbine speed (21 10) and transmission temp and pressures (21 72) every 2 seconds, and three of the unknown readings every
+// 10 seconds, taking turns, so there is something to compare with speed and RPM.
 // (On Dec 23 all of them were read standing still only.) About half a second each time.
-let dfAt=0,dfN=0,dfBusy=false;
+let dfAt=0,dfN=0,dfBusy=false,liveAt=0;
 async function driveFinds(){
- if(dfBusy||A.phase!=='drive'||!elm()||!trip()||st.elm.down||st.pause||st.keyOff||clk()-dfAt<10000||!((fresh('spd',5000)||0)>3))return;dfAt=clk();dfBusy=true;const T=trip(),rec=st.rec;
- try{await job(async()=>{for(let i=0;i<3;i++){const req=FOUND[dfN++%FOUND.length],b=await peek(req);if(!b)continue;let x=T.found.find(x=>x.req===req);if(!x)T.found.push(x={req,reads:[]});
-  x.reads.push({t:Date.now()-rec.start,raw:hexs(b),rpm:fresh('rpm'),ect:st.vals.ect??null,spd:fresh('spd')})}},'extra readings','7E0')}catch(e){}
+ if(dfBusy||A.phase!=='drive'||!elm()||!trip()||st.elm.down||st.pause||st.keyOff||Date.now()-liveAt<2000)return;liveAt=Date.now();dfBusy=true;const T=trip(),rec=st.rec;
+ try{await job(async()=>{for(const req of ['2110','2172']){const b=await peek(req);if(b)(T.live=T.live||[]).push([Date.now()-rec.start,req,hexs(b),fresh('rpm'),fresh('spd')])}},'extra readings','7E0');
+  if(clk()-dfAt>10000&&(fresh('spd',5000)||0)>3){dfAt=clk();await job(async()=>{for(let i=0;i<3;i++){const req=FOUND[dfN++%FOUND.length],b=await peek(req);if(!b)continue;let x=T.found.find(x=>x.req===req);if(!x)T.found.push(x={req,reads:[]});
+  x.reads.push({t:Date.now()-rec.start,raw:hexs(b),rpm:fresh('rpm'),ect:st.vals.ect??null,spd:fresh('spd')})}},'extra readings','7E0')}}catch(e){}
  dfBusy=false}
 
 // ---------- for the summary and downloads ----------
@@ -245,6 +261,6 @@ function lines(l){const T=l.trip,o=[];if(!T)return o;if(T.restPlug)o.push(`Batte
  for(const s of T.starts||[])o.push(`Engine start: lowest voltage caught ${f2(s.low)} V (a quick dip can be missed)`);if(T.miles>.05)o.push(`Driven: ${T.miles.toFixed(1)} miles (from the speed readings)`);
  for(const [p,n] of [['pre','Pre-drive'],['post','Post-drive']])for(const id of LIST[p]){const t=(T.tests||{})[id];if(t)o.push(`${n} · ${t.name}: ${({ok:'',bad:'FAILED, ',skip:'not run, ',wait:'not finished, ',run:'not finished, '})[t.state]}${t.text}`)}
  for(const g of T.guides||[])o.push(`${GUIDES[g.kind].name}: ${g.err?'not finished ('+g.err+'), ':''}${g.steps.length} positions read`);
- if((T.found||[]).length)o.push(`Unknown readings: ${T.found.length} answered, ${T.found.filter(x=>new Set(x.reads.map(r=>r.raw)).size>1).length} changed over time (raw values are in the JSON download)`);return o}
+ if((T.found||[]).length)o.push(`Unknown readings: ${T.found.length} answered, ${T.found.filter(moved).length} changed over time (raw values are in the JSON download)`);return o}
 draw();
 })();
