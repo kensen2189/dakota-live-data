@@ -13,12 +13,14 @@ window.__fakeElm=()=>{
  PCM['06A2']=H('46 A2 0B 24 00 00 00 00 FF FF A2 0C 24 00 03 00 00 FF FF');PCM['06A3']=H('46 A3 0C 24 00 05 00 00 FF FF');
  const TCM={'0100':H('41 00 80 00 00 00'),'2118':H('61 18 1E 78 04'),'2172':H('7F 21 12')};
  O.BLE=class{
-  async open(log){this.log=log;log('FAKE ELM327 linked');this.mode='resp';this.st={e:1,h:0,s:1,caf:1,sh:'7DF',sp:0,auto:0,l:0};this.buf=''}
+  async open(log){this.log=log;window.__fakeDrop=()=>{this.dead=true;this.onClose&&this.onClose()};log('FAKE ELM327 linked');this.mode='resp';this.st={e:1,h:0,s:1,caf:1,sh:'7DF',sp:0,auto:0,l:0};this.buf=''}
   modes(){return['resp','fast']}
-  async rearm(){}async reconnect(){}
+  async rearm(){}
+  // window.__fakeDrop() cuts the link and power-cycles the adapter (what cranking can do); reconnect brings it back with default settings.
+  async reconnect(){if(window.__dropTries>0){window.__dropTries--;throw new Error('GATT connect failed')}this.dead=false;this.buf='';this.st={e:1,h:0,s:1,caf:1,sh:'7DF',sp:0,auto:0,l:0}}
   async writeBytes(b){this.buf+=String.fromCharCode(...b)}  // Innova hello bytes: garbage to an ELM, kept until the next CR
-  async write(s){this.buf+=s;let i;while((i=this.buf.search(/[\r\n]/))>=0){const line=this.buf.slice(0,i);this.buf=this.buf.slice(i+1);if(line.length||i===0)this.cmd(line)}}
-  out(txt){const K=window.__ek||{};const s=txt+'\r\r>';setTimeout(()=>{for(let i=0;i<s.length;i+=20){const c=s.slice(i,i+20);this.onData&&this.onData(c,new Uint8Array(ascii(c)))}},30+(K.slow||0))}
+  async write(s){if(this.dead)throw new Error('GATT Server is disconnected');this.buf+=s;let i;while((i=this.buf.search(/[\r\n]/))>=0){const line=this.buf.slice(0,i);this.buf=this.buf.slice(i+1);if(line.length||i===0)this.cmd(line)}}
+  out(txt){const K=window.__ek||{};const s=txt+'\r\r>';setTimeout(()=>{if(this.dead)return;for(let i=0;i<s.length;i+=20){const c=s.slice(i,i+20);this.onData&&this.onData(c,new Uint8Array(ascii(c)))}},30+(K.slow||0))}
   fmt(id,bytes){const S=this.st,sp=S.s?' ':'';const j=a=>a.map(hx).join(sp);
    if(bytes.length<=7||(window.__ek||{}).clone&&!S.h){if(bytes.length>7&&(window.__ek||{}).clone)bytes=bytes.slice(0,6);
     const body=S.caf?(S.h?[bytes.length,...bytes]:bytes):[bytes.length,...bytes];return [(S.h?id+sp:'')+j(body)]}
@@ -43,6 +45,8 @@ window.__fakeElm=()=>{
    if(K.noAuto&&S.sp===0)return this.out(echo+'SEARCHING...\rUNABLE TO CONNECT');
    let req=c;if(!S.caf){const n=parseInt(c.slice(0,2),16);req=c.slice(2,2+n*2)}
    const lines=[];const tgt=S.sh;
+   // window.__ekDyn(request, address) can answer for a truck that changes over time: a list of [reply id, bytes], or nothing
+   const dyn=window.__ekDyn&&window.__ekDyn(req,tgt);if(dyn){for(const [id,b] of dyn)lines.push(...this.fmt(id,b));return this.out(echo+(lines.length?lines.join('\r'):'NO DATA'))}
    if((tgt==='7DF'||tgt==='7E0')&&PCM[req])lines.push(...this.fmt('7E8',PCM[req]));
    if((tgt==='7DF'||tgt==='7E1'||K.clone)&&TCM[req])lines[K.tcmFirst?'unshift':'push'](...this.fmt('7E9',TCM[req]));
    return this.out(echo+(lines.length?lines.join('\r'):'NO DATA'))}

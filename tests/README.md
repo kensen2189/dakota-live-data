@@ -25,3 +25,6 @@ Nothing here talks to a real truck or dongle.
 
 ## Trans temp lab (tt.html, tt.js)
 - `node tests/browser_tt.js`: one Start against fake_inn.js set so trans temp only answers when 61 comes first after a hello with no live stream since. Checks the try order (engine off, engine start wait, engine running, the repeat loop), per-try context (commands before 61, stream flag, 61/62 timing, connection age, RPM, coolant), background reads, Stop, that every frame is on the allowlist, VIN masking and the saved run. About 3 minutes.
+
+## First night page (firstnight.html, firstnight.js)
+- `node tests/browser_firstnight.js`: the guided steps against fake_elm.js with a simulated truck that starts and warms up. Covers the scanner dropping out while cranking, a weak battery, a poor clone, a reload, the search for new ids, the drive and cool down, the download, and that only read requests are sent. About 1 minute.
