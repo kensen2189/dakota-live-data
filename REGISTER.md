@@ -86,6 +86,7 @@ Read-only service 21/22 requests sent to one module. They need an ELM327-type ad
 | Trans temp, 7E1 21 72 | 7E1 | 2172 | 6172 | (256A+B)/64 | °F | ScanGauge X-Gauge list, entry for the 545RFE 2007-2010 |
 | Trans temp, 7E1 21 18 | 7E1 | 2118 | 6118 | (256A+B)/64 - 40 | °F | OBDb, real reply from a 2006 Dakota (61 18 1E 78 04 = 81.9 °F) |
 | Trans temp, 7E0 21 18 | 7E0 | 2118 | 6118 | (256A+B)/64 | °F | OBDb listing as reviewed by Ken and ChatGPT (engine-side address) |
+| **Line pressure, 7E0 21 17** (live on the main page since v38; matched to the truck Dec 23 while parked, not yet on a drive) | 7E0 | 2117 | 6117 | byte 2 = measured, byte 4 = requested, (256A+B)/655 = solenoid duty % | psi | Ken's Dec 23 recordings, OBDb Dodge-Dakota definition |
 | Trans temp, 7E0 22 B0 10 | 7E0 | 22B010 | 62B010 | (256A+B)/64 | °F | ScanGauge X-Gauge list, 2007-2011 Wrangler 3.8L (same PCM family) |
 | Knock item, 7E0 22 01 AE | 7E0 | 2201AE | 6201AE | raw only (scaling not sourced) | – | OBDb pooled Chrysler list (grade C) |
 | Knock item, 7E0 22 01 A9 | 7E0 | 2201A9 | 6201A9 | raw only (scaling not sourced) | – | OBDb pooled Chrysler list (grade C) |

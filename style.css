@@ -169,4 +169,11 @@ body.phone .ttc .lab{font-size:16px;font-weight:600;color:var(--ink)}
 .aup{border-top:1px solid var(--line);padding:10px 0;opacity:.75}.aup.on{opacity:1;border-left:4px solid #1e8a50;padding-left:10px}.auh>div:first-child b{font-size:17px}
 .aut{display:grid;grid-template-columns:22px minmax(0,1fr);gap:6px;font-size:15px;line-height:1.35;padding:4px 0;color:var(--dim)}.aut b{color:var(--ink)}.aut i{font-style:normal;text-align:center}.aut.ok i{color:var(--ok)}.aut.bad i{color:var(--red)}
 .gd{display:flex;flex-direction:column;gap:8px;margin-top:6px;align-items:flex-start}.gd b{font-size:19px;color:var(--ink)}
-body.phone #autoCard{order:1}
+body.phone #autoCard{order:2}
+
+/* v38: transmission pressure beside the temp */
+.lpv .num{display:inline}.ttc .num.warm,.ttc .sub.warm{color:var(--warn)}.ttc .num.hot,.ttc .sub.hot{color:var(--red)}.ttc .sub.warm,.ttc .sub.hot{font-weight:700}
+.ttc.haslp{grid-template-columns:auto auto minmax(80px,1fr) auto}
+@media(max-width:640px){.ttc.haslp{grid-template-columns:1.15fr 1fr;align-items:start}.ttc.haslp svg{grid-column:1/-1}}
+body.phone .lpv .num{font-size:46px;line-height:64px}
+[hidden]{display:none!important}
