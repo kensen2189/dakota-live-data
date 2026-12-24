@@ -3,7 +3,7 @@
 // Every command passes OBD.checkTest (read-only list), so nothing here can clear codes, run Mode 08 or write adapter memory.
 (()=>{
 const O=window.OBD,$=id=>document.getElementById(id),K=k=>O.BY_KEY[k];
-const VER='firstnight-1';
+const VER='firstnight-2';
 const SC=()=>window.__fnScale||1;                      // tests run the schedule faster with this
 const wait=ms=>new Promise(r=>setTimeout(r,ms/SC()));
 const clk=()=>performance.now()*SC();                   // schedule time; samples always carry real time
@@ -15,8 +15,8 @@ const FAST=['0C','42','0B','11'];                       // RPM, voltage, manifol
 
 const STEPS=[
  {id:'connect',title:'Connect',text:'Plug in the scanner. Leave the key OFF, so the first voltage is the battery at rest. Close any other scanner app.',btn:'Connect'},
- {id:'s1',title:'Step 1: key on, truck off',text:'Turn the key to ON but do not start the truck. Keep the headlights and blower off. Then tap the button.',btn:'Key is on. Run Step 1'},
- {id:'s2',title:'Step 2: start the truck',text:'In Park. Tap the button first, then start the truck when the screen says so. It records the start and the warm-up, about 15 to 20 minutes. Stay in Park the whole time.',btn:'Run Step 2'},
+ {id:'s1',title:'Step 1: key on, truck off',text:'Turn the key to ON but do not start the truck. Keep the headlights and blower off. Then tap the button.',btn:'Key is on. Run Step 1',jump:'Skip to the drive'},
+ {id:'s2',title:'Step 2: start the truck',text:'In Park. Tap the button first, then start the truck when the screen says so. It records the start and the warm-up, about 15 to 20 minutes. Stay in Park the whole time.',btn:'Run Step 2',jump:'Skip to the drive'},
  {id:'drive',title:'Drive (optional)',text:'Want to go for a drive? Tap this while parked, put the phone down with the screen on, and leave it alone until you park.',btn:'Yes, record a drive',skip:'No drive tonight'},
  {id:'cool',title:'Cool down',text:'Parked, in Park, engine idling. About 5 minutes.',btn:'Run cool down',skip:'Skip cool down'}
 ];
@@ -53,7 +53,12 @@ async function openLink(){                              // needs a tap: Chrome o
   const t=performance.now(),at=Date.now()-D.start,hdr=S.hdr;let r;
   try{r=await Promise.race([send(cmd,ms),new Promise((_,bad)=>{S.lose=()=>bad(new Lost('link lost'))})]);S.timeouts=0}
   catch(e){D.raw.push([at,hdr,cmd,'! '+e.message,Math.round(performance.now()-t)]);
-   if(!(e instanceof Lost)&&++S.timeouts>=3&&S.running!=='connect'){S.timeouts=0;S.linked=false;throw new Lost('no answers')}throw e}
+   if(!(e instanceof Lost)&&S.running!=='connect'){
+    // A late reply would be taken for the answer to the next request, and every one after it. Ask for the adapter's name until the name comes back.
+    // Each try starts after a quiet 0.7 s, so an answer still on its way lands before it and is dropped.
+    let ok=false;for(let k=0;k<4&&!ok&&S.linked;k++){await O.sleep(700);elm.buf='';ok=await send('ATI',1500).then(r=>/ELM327/i.test(r.join(' ')),()=>false)}S.hdr=null;
+    if(!ok||++S.timeouts>=5){S.timeouts=0;S.linked=false;throw new Lost('no answers')}}
+   throw e}
   if(!S.live)D.raw.push([at,hdr,cmd,r.join(' | '),Math.round(performance.now()-t)]);
   // A brownout while cranking can restart the adapter without dropping Bluetooth. Its settings are gone, so set it up again.
   if(!/^AT[IZ]/.test(cmd)&&r.some(l=>/ELM327|LV RESET/i.test(l))){S.linked=false;mark('adapter restarted');throw new Lost('adapter restarted')}
@@ -95,11 +100,11 @@ async function readPids(pids){                           // several sensors in o
   if(l){keep(p,l.slice(4).match(/../g).slice(0,p.bytes).map(h=>parseInt(h,16)));n++}}
  return n}
 const known=()=>(D.sup||[]).filter(x=>O.BY_PID[x]);
-async function cycle(){                                  // the fast four, plus the next two of the rest
- await solid(async()=>{S.live=true;try{await to(S.base);const all=known(),fast=FAST.filter(x=>all.includes(x)),rest=all.filter(x=>!FAST.includes(x)),g=[...fast];
+async function cycle(){                                  // the fast four, plus the next two of the rest. A missed reply only costs that one read
+ try{await solid(async()=>{S.live=true;try{await to(S.base);const all=known(),fast=FAST.filter(x=>all.includes(x)),rest=all.filter(x=>!FAST.includes(x)),g=[...fast];
   if(!fast.length)g.push('0C');
   for(let i=0;i<2&&rest.length;i++)g.push(rest[S.rot++%rest.length]);
-  const n=await readPids([...new Set(g)]);if(n)S.quiet=0;else if(!S.quiet)S.quiet=clk()}finally{S.live=false}});
+  const n=await readPids([...new Set(g)]);if(n)S.quiet=0;else if(!S.quiet)S.quiet=clk()}finally{S.live=false}})}catch(e){if(S.stopAll)throw e;S.missed=(S.missed||0)+1;mark('missed a sensor reply: '+e.message);await wait(200)}
  if(S.quiet&&clk()-S.quiet>20000){S.quiet=clk();say('✗','The truck is not answering. Is the key on?')}
  drawVals()}
 const rpm=()=>Date.now()-(S.ts.rpm||0)<8000?S.vals.rpm:null;
@@ -115,7 +120,7 @@ async function enh(d){
  (D.enh[d.id]=D.enh[d.id]||[]).push({t:Date.now()-D.start,step:S.running,ok:r.ok,value:r.ok&&r.value!=null?+r.value.toFixed(1):null,raw:r.raw||null,err:r.ok?null:r.err,rpm:rpm()??null,ect:S.vals.ect??null});
  return r}
 async function ttRound(all){                             // a candidate that has never answered is retried every other round
- const list=TT.filter(d=>all||(D.enh[d.id]||[]).some(x=>x.ok));if(!list.length)return;
+ const list=TT.filter(d=>{const h=D.enh[d.id]||[];return h.some(x=>x.ok)||(all&&h.length<5)});if(!list.length)return;
  doing('Trying transmission temp…');const out=[];
  for(const d of list){const r=await enh(d);out.push(`${d.hdr} ${d.req}: ${r.ok?r.value.toFixed(0)+' °F?':r.err}`)}
  const hit=list.some(d=>D.enh[d.id].at(-1).ok);say(hit?'✓':'✗','Transmission temp try: '+out.join(' · ')+(S.vals.ect!=null?` (coolant ${S.vals.ect.toFixed(0)} °F)`:''))}
@@ -149,7 +154,7 @@ async function hunt(){
    if(i%8===7){await cycle();doing(`Searching for new data: ${Math.round(asked/all*100)}%, ${D.found.length} answered`)}}
   say(hits?'✓':'✗',`Search, ${h.name}: ${hits?hits+' requests answered':'nothing answered'}`)}
  return `${D.found.length} answered in total. They get read again later to see which ones move`}
-async function again(){const f=(D.found||[]).slice(0,60);if(!f.length)return 'nothing to read again';
+async function again(){const f=(D.found||[]).filter(x=>S.running!=='drive'||moved(x)).slice(0,S.running==='drive'?16:60);if(!f.length)return 'nothing to read again';
  for(let i=0;i<f.length;i++){if(S.finish)break;const r=await peek(f[i].hdr,f[i].req);if(r.raw)note(f[i],r.raw);if(i%8===7)await cycle()}
  return `${f.length} read, ${f.filter(moved).length} have changed so far`}
 const moved=x=>new Set(x.reads.map(r=>r.raw)).size>1;
@@ -267,13 +272,14 @@ const buzz=()=>{try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e)
 
 async function runStep(i,skip){
  const s=STEPS[i];if(S.running)return;
+ if(skip==='drive'){for(const x of STEPS.slice(i,3))if(D.status[x.id]!=='done')D.status[x.id]='skipped';D.step=3;say('…','Skipped to the drive.');save();draw();return}
  if(skip){D.status[s.id]='skipped';if(s.id==='drive')D.status.cool='skipped';D.step=STEPS.length;say('…',s.skip+'.');ending();save();draw();return}
  if(s.id!=='connect'&&!S.tr){S.needLink=true;draw();return}
  S.running=s.id;S.finish=false;S.stopAll=false;S.prog=0;S.quiet=0;D.status[s.id]='run';if(s.id!=='connect'){mark('start: '+s.title);say('▶',s.title)}wake();draw();
  let ok=false;
  try{await RUN[s.id]();ok=true}catch(e){if(S.stopAll)ok=S.finish;else say('✗',s.title+': '+(e.name==='NotFoundError'?'no scanner picked':e.message)+'.')}
  S.running=null;shout('');$('relinkBtn').hidden=true;
- if(ok){D.status[s.id]='done';if(s.id==='connect'){S.needLink=false;D.step=Math.max(D.step,1)}else D.step=i+1;mark('done: '+s.title);say('✓',s.title+': done.');doing(s.title+': done');buzz();
+ if(ok){D.status[s.id]='done';if(s.id==='connect'){S.needLink=false;D.step=Math.max(D.step,1)}else D.step=Math.max(D.step,i+1);mark('done: '+s.title);say('✓',s.title+': done.');doing(s.title+': done');buzz();
   if(D.step>=STEPS.length)ending()}
  else{D.status[s.id]=null;doing('Stopped. Tap the button to try again.');if(s.id==='connect')S.needLink=S.needLink||D.step>0}
  draw();await save();draw()}
@@ -299,14 +305,16 @@ function download(){const d=new Date(),p=x=>String(x).padStart(2,'0'),u=URL.crea
 // ---------------- screen ----------------
 let wl=null;async function wake(){try{if(navigator.wakeLock&&(!wl||wl.released))wl=await navigator.wakeLock.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(S.running&&S.running!=='connect')mark(document.hidden?'page hidden':'page visible');if(!document.hidden&&S.running)wake()});
-$('steps').innerHTML=STEPS.map((s,i)=>`<div class="step" id="c_${s.id}" style="margin-bottom:12px"><h2>${s.title}</h2><p>${s.text}</p><button class="bigb pri" data-go="${i}">${s.btn}</button>${s.skip?`<button class="bigb" data-skip="${i}">${s.skip}</button>`:''}<div class="bar"><i></i></div><div class="pt"></div><button class="bigb" data-fin="${i}">Finish</button></div>`).join('');
-$('steps').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.go)runStep(+b.dataset.go);else if(b.dataset.skip)runStep(+b.dataset.skip,true);
+$('steps').innerHTML=STEPS.map((s,i)=>`<div class="step" id="c_${s.id}" style="margin-bottom:12px"><h2>${s.title}</h2><p>${s.text}</p><button class="bigb pri" data-go="${i}">${s.btn}</button>${s.skip?`<button class="bigb" data-skip="${i}">${s.skip}</button>`:''}${s.jump?`<button class="bigb" data-jump="${i}">${s.jump}</button>`:''}<div class="bar"><i></i></div><div class="pt"></div><button class="bigb" data-fin="${i}">Finish</button></div>`).join('');
+$('steps').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.go)runStep(+b.dataset.go);else if(b.dataset.jump)runStep(+b.dataset.jump,'drive');else if(b.dataset.skip)runStep(+b.dataset.skip,true);
  else if(b.dataset.fin){S.finish=true;doing('Finishing…');if(!S.linked){S.stopAll=true}}});
 function active(){return S.running?STEPS.findIndex(s=>s.id===S.running):(!S.tr||S.needLink)&&D.step<STEPS.length?0:D.step}
 function draw(){const now=active();
  STEPS.forEach((s,i)=>{const c=$('c_'+s.id),run=S.running===s.id,st=D.status[s.id],done=!run&&i!==now&&(st==='done'||st==='skipped');
   c.className='step'+(i===now?' now':'')+(run?' run':'')+(done?' done':'');
-  c.querySelector('[data-go]').style.display=i===now&&!run?'':'none';const k=c.querySelector('[data-skip]');if(k)k.style.display=i===now&&!run?'':'none';
+  // A skipped step keeps a small button, so it can still be run later.
+  const later=st==='skipped'&&done&&!S.running&&S.tr&&!S.needLink&&i<4;c.querySelector('[data-go]').style.display=i===now&&!run?'':later?'block':'none';c.querySelector('[data-go]').textContent=later?'Run it':s.btn;
+  const j=c.querySelector('[data-jump]');if(j)j.style.display=i===now&&!run?'':'none';const k=c.querySelector('[data-skip]');if(k)k.style.display=i===now&&!run?'':'none';
   c.querySelector('[data-fin]').style.display=run&&s.id!=='connect'?'':'none';c.querySelector('[data-fin]').textContent=s.id==='drive'?'I am parked. Finish the drive':'Finish this step now';
   c.querySelector('.bar i').style.width=(run?Math.round(S.prog*100):done&&st==='done'?100:0)+'%';
   c.querySelector('.pt').textContent=run?Math.round(S.prog*100)+'%':done?(st==='done'?'Done ✓':'Skipped'):''});
@@ -320,6 +328,6 @@ $('dlBtn').addEventListener('click',download);
 $('resetBtn').addEventListener('click',async()=>{if(S.running){say('…','Finish the step first.');return}const b=$('resetBtn');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete this session';return}
  D=fresh();S.vals={};S.ts={};await save();b.dataset.sure='';b.textContent='Start over (deletes this session)';doing('Ready.');drawFeed();draw()});
 setInterval(()=>{if(S.running)save()},15000);
-(async()=>{try{const o=await tx('readonly',s=>s.get('cur'));if(o&&o.feed&&o.feed.length&&!S.running){D=o;say('…','Picked up your last session. Tap Connect to carry on, or Download to get the file.');if(D.step>=STEPS.length)ending()}}catch(e){}drawFeed();draw()})();
+(async()=>{try{const o=await tx('readonly',s=>s.get('cur'));if(o&&o.feed&&o.feed.length&&!S.running){D=o;D.ver=VER;say('…','Picked up your last session. Tap Connect to carry on, or Download to get the file.');if(D.step>=STEPS.length)ending()}}catch(e){}drawFeed();draw()})();
 draw();
 })();

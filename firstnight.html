@@ -29,13 +29,14 @@
 .pt{font-size:15px;margin-top:4px}
 #last{font-size:14px;margin-top:6px}#last div{border-top:1px solid var(--line);padding:3px 0;overflow-wrap:anywhere}#last div+div{color:var(--dim)}
 #shout{font:700 32px/1.1 "Barlow Condensed",sans-serif;color:#fff;background:#c0202e;border-radius:12px;padding:18px;margin:8px 0;text-align:center}
+.step.done .bigb{width:auto;font-size:15px;padding:6px 12px;margin:0}.step.done [data-go]{order:3}
 #feed{display:grid;gap:4px;max-height:340px;overflow:auto;font-size:15px}
 #feed div{border-top:1px solid var(--line);padding:4px 0;overflow-wrap:anywhere}#feed small{color:var(--dim);margin-right:6px}
 #sumBox{white-space:pre-wrap;font-size:15px}
 </style>
 </head>
 <body>
-<header><div class="top"><h1>First <span>night</span></h1><a href="./" style="margin-left:auto;color:#c3c9d2">DakotaScan</a></div></header>
+<header><div class="top"><h1>First night <span>v2</span></h1><a href="./" style="margin-left:auto;color:#c3c9d2">DakotaScan</a></div></header>
 <div class="xw">
  <div class="live"><b id="nowTxt" role="status">Ready.</b><div id="shout" hidden></div><div class="vals" id="vals"></div><div id="last"></div></div>
  <button class="bigb pri" id="relinkBtn" hidden>Tap to pick the scanner again</button>
@@ -47,5 +48,5 @@
   <button id="resetBtn">Start over (deletes this session)</button></details></div>
 </div>
 <script src="obd.js?v=37"></script>
-<script src="firstnight.js?v=1"></script>
+<script src="firstnight.js?v=2"></script>
 </body></html>

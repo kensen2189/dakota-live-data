@@ -28,7 +28,8 @@ window.__fakeElm=()=>{
    const fr=[[0x10|(bytes.length>>8),bytes.length&255,...bytes.slice(0,6)]];for(let k=6,n=1;k<bytes.length;k+=7,n++){const f=[0x20|(n&15),...bytes.slice(k,k+7)];while(f.length<8)f.push(0);fr.push(f)}
    if(S.h||!S.caf)return fr.map(f=>(S.h?id+sp:'')+j(f));
    return [hx(bytes.length).padStart(3,'0'),...fr.map((f,n)=>n.toString(16).toUpperCase()+':'+sp+j(n?f.slice(1):f.slice(2)))]}
-  cmd(raw){window.__elmTx.push(raw);const K=window.__ek||{},S=this.st;const c=raw.replace(/\s/g,'').toUpperCase();const echo=S.e?raw+'\r':'';
+  // window.__late = ms: the next reply comes that late (once)
+  cmd(raw){window.__elmTx.push(raw);if(window.__late){const ms=window.__late;window.__late=0;setTimeout(()=>{this.cmd(raw);window.__elmTx.pop()},ms);return}const K=window.__ek||{},S=this.st;const c=raw.replace(/\s/g,'').toUpperCase();const echo=S.e?raw+'\r':'';
    if(!/^[A-Z0-9@]*$/.test(c)||!c)return this.out(echo+'?');
    if(c.startsWith('AT')){const a=c.slice(2);let r='OK';
     if(a==='Z'){Object.assign(S,{e:1,h:0,s:1,caf:1,sh:'7DF',sp:0,auto:0});r='\r\rELM327 v1.5'}
