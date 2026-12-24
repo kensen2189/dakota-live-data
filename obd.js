@@ -615,7 +615,8 @@ function decodeEnh(def,lines){
 function isoTpBytes(lines){const out=[];let multi=false;
  const cl=lines.map(l=>l.replace(/\s/g,'').toUpperCase()),lens=cl.filter(l=>/^[0-9A-F]{3}$/.test(l));
  if(lens.length===1){const body=cl.filter(l=>/^[0-9A-F]:([0-9A-F]{2})+$/.test(l)).map(l=>l.slice(2)).join('');
-  if(body)return body.match(/../g).map(x=>parseInt(x,16)).slice(0,parseInt(lens[0],16))}
+  // Ken's black clone never reports more than 27 bytes (01B), even when the answer is longer, so 01B is not a length to cut at.
+  if(body){const all=body.match(/../g).map(x=>parseInt(x,16)),n=parseInt(lens[0],16);return n===27?all:all.slice(0,n)}}
  for(let l of lines){l=l.replace(/\s/g,'').toUpperCase();if(/^(NODATA|\?|STOPPED|CANERROR|BUSINIT|UNABLE|ERROR)/.test(l))continue;
   if(/^[0-9A-F]{3}$/.test(l)){multi=true;continue}
   const m=l.match(/^([0-9A-F]):([0-9A-F]+)$/);if(m)l=m[2];else if(multi&&/^[0-9A-F]:/.test(l))continue;
@@ -681,8 +682,13 @@ function parseMode06(d){
   if(!r&&d.length-i>=9){const x=rec(i);if(x){const t=go(i+9);if(t)r=[x,...t]}}
   memo.set(i,r);return r};
  return go(0)||[]}
+// One module's answer to one Mode 06 request (46, then 9-byte records that all start with the monitor id asked for).
+// cut = the adapter dropped the end of a long answer, so at least one test is missing.
+function mode06Reply(d,mid){const recs=[];let i=1;if(d[0]!==0x46)return {recs,cut:false};
+ for(;i+9<=d.length&&d[i]===mid;i+=9){const x=parseMode06(d.slice(i,i+9))[0];if(x)recs.push(x);else recs.push({mid,tid:d[i+1],uas:d[i+2],pass:null,raw:d.slice(i,i+9).map(v=>hex(v,1)).join(' '),confirmed:false})}
+ return {recs,cut:d.length>i&&d[i]===mid}}
 const MID_NAME=m=>m>=0xa2&&m<=0xa9?'Misfire cylinder '+(m-0xa1):m===0xa1?'Misfire, general':m===0x21?'Catalyst bank 1':m===0x22?'Catalyst bank 2':
  m>=0x01&&m<=0x08?'O2 sensor '+['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'][m-1]:m>=0x41&&m<=0x48?'O2 heater '+['B1S1','B1S2','B1S3','B1S4','B2S1','B2S2','B2S3','B2S4'][m-0x41]:
  m===0x31?'EGR':m>=0x39&&m<=0x3d?'EVAP':m===0x81?'Fuel system bank 1':m===0x82?'Fuel system bank 2':'Monitor '+hex(m,1);
-window.OBD={ENH,ENH_MISSING,decodeEnh,isoTpBytes,dongleErr,parseMode06,MID_NAME,checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
+window.OBD={ENH,ENH_MISSING,decodeEnh,isoTpBytes,dongleErr,parseMode06,mode06Reply,MID_NAME,checkTest,NO_ERASE,INN,modName,PIDS,BY_KEY,BY_PID,BLE,Serial,Demo,ELM,mode01,mode02,dtcs,vin,monitors,DTC_TXT,DTC_AREA,sleep,hex};
 })();
